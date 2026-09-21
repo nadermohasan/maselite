@@ -157,7 +157,7 @@ export default function AdminDashboard() {
   const [adminProfile, setAdminProfile] = useState(null);
   const [stats, setStats] = useState({
     totalStudents: 0,
-    activeStudents: 0, // ⭐ طلاب دخلوا الامتحان
+    activeStudents: 0,
   });
   const [activeAttemptsMap, setActiveAttemptsMap] = useState({});
   const [confirmDialog, setConfirmDialog] = useState({
@@ -179,7 +179,7 @@ export default function AdminDashboard() {
   const [showResults, setShowResults] = useState(false);
   const [studentFilter, setStudentFilter] = useState("");
   const [subjectFilter, setSubjectFilter] = useState("");
-  const [schoolFilter, setSchoolFilter] = useState(""); // ⭐ بدلاً من areaFilter
+  const [schoolFilter, setSchoolFilter] = useState("");
   const [deletingBatch, setDeletingBatch] = useState(null);
   const [selectedBranchView, setSelectedBranchView] = useState(null);
 
@@ -198,40 +198,53 @@ export default function AdminDashboard() {
 
   const [authChecked, setAuthChecked] = useState(false);
 
+  // ⭐ نافذة تعديل اسم الطالب
+  const [editNameDialog, setEditNameDialog] = useState({
+    isOpen: false,
+    student: null,
+    newName: "",
+    saving: false,
+  });
+
+  // ⭐ نافذة تأكيد حذف الطالب
+  const [deleteStudentDialog, setDeleteStudentDialog] = useState({
+    isOpen: false,
+    student: null,
+    deleting: false,
+  });
+
   const activationLockRef = useRef(false);
 
   const navigate = useNavigate();
 
-const fetchAdminProfile = useCallback(async () => {
-  const { data: { session } } = await supabase.auth.getSession();
-  const currentUser = session?.user;
-  if (currentUser) {
-    const { data: profile } = await supabase
-      .from("profiles").select("name, role").eq("id", currentUser.id).single();
-    setAdminProfile(profile);
-    return profile;
-  }
-  return null;
-}, []);
+  const fetchAdminProfile = useCallback(async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    const currentUser = session?.user;
+    if (currentUser) {
+      const { data: profile } = await supabase
+        .from("profiles").select("name, role").eq("id", currentUser.id).single();
+      setAdminProfile(profile);
+      return profile;
+    }
+    return null;
+  }, []);
 
-  // ⭐ تعديل الإحصائيات: عدد الطلاب الذين دخلوا الامتحان
   const fetchStats = useCallback(async () => {
-  try {
-    const { count: totalStudents } = await supabase
-      .from("profiles").select("*", { count: "exact", head: true }).eq("role", "student");
+    try {
+      const { count: totalStudents } = await supabase
+        .from("profiles").select("*", { count: "exact", head: true }).eq("role", "student");
 
-    // ⭐ عداد الطلاب الذين دخلوا الامتحان فعلاً
-    const { count: activeStudents } = await supabase
-      .from("attempts")
-      .select("*", { count: "exact", head: true })
-      .eq("status", "active")
-      .not("started_at", "is", null);  
-    setStats({
-      totalStudents: totalStudents || 0,
-      activeStudents: activeStudents || 0,
-    });
-  } catch (error) { console.error(error); }
-}, []);
+      const { count: activeStudents } = await supabase
+        .from("attempts")
+        .select("*", { count: "exact", head: true })
+        .eq("status", "active")
+        .not("started_at", "is", null);
+      setStats({
+        totalStudents: totalStudents || 0,
+        activeStudents: activeStudents || 0,
+      });
+    } catch (error) { console.error(error); }
+  }, []);
 
   const fetchActiveAttempts = useCallback(async () => {
     const { data, error } = await supabase.from("attempts")
@@ -307,6 +320,114 @@ const fetchAdminProfile = useCallback(async () => {
       setEditSchoolValue("");
     }
     setSchoolSaveLoadingId(null);
+  };
+
+  // ============================================================
+  // ⭐ تعديل اسم الطالب
+  // ============================================================
+  const handleEditNameClick = (user) => {
+    setEditNameDialog({
+      isOpen: true,
+      student: user,
+      newName: user.name || "",
+      saving: false,
+    });
+  };
+
+  const handleEditNameCancel = () => {
+    setEditNameDialog({ isOpen: false, student: null, newName: "", saving: false });
+  };
+
+  const handleEditNameSave = async () => {
+    const { student, newName } = editNameDialog;
+    const trimmed = newName.trim();
+
+    if (!trimmed) {
+      toast.error("اسم الطالب مطلوب");
+      return;
+    }
+    if (trimmed === student.name) {
+      toast.error("لم تقم بتغيير الاسم");
+      return;
+    }
+
+    setEditNameDialog((prev) => ({ ...prev, saving: true }));
+
+    const { error } = await supabase
+      .from("profiles")
+      .update({ name: trimmed })
+      .eq("id", student.id);
+
+    if (error) {
+      toast.error("فشل حفظ الاسم: " + error.message);
+      setEditNameDialog((prev) => ({ ...prev, saving: false }));
+    } else {
+      setUsers((prev) =>
+        prev.map((u) => (u.id === student.id ? { ...u, name: trimmed } : u))
+      );
+      toast.success("تم تحديث اسم الطالب بنجاح ✅");
+      handleEditNameCancel();
+    }
+  };
+
+  // ============================================================
+  // ⭐ حذف طالب
+  // ============================================================
+  const handleDeleteStudentClick = (user) => {
+    setDeleteStudentDialog({ isOpen: true, student: user, deleting: false });
+  };
+
+  const handleDeleteStudentCancel = () => {
+    setDeleteStudentDialog({ isOpen: false, student: null, deleting: false });
+  };
+
+  const handleConfirmDeleteStudent = async () => {
+    const student = deleteStudentDialog.student;
+    if (!student) return;
+
+    setDeleteStudentDialog((prev) => ({ ...prev, deleting: true }));
+
+    try {
+      // 1) جلب محاولات الطالب
+      const { data: attempts } = await supabase
+        .from("attempts")
+        .select("id")
+        .eq("student_id", student.id);
+
+      const attemptIds = attempts?.map((a) => a.id) || [];
+
+      // 2) حذف النتائج ثم الأسئلة ثم المحاولات
+      if (attemptIds.length > 0) {
+        await supabase.from("results").delete().in("attempt_id", attemptIds);
+        await supabase.from("attempt_questions").delete().in("attempt_id", attemptIds);
+        await supabase.from("attempts").delete().in("id", attemptIds);
+      }
+
+      // 3) حذف البروفايل
+      const { error: profileError } = await supabase
+        .from("profiles")
+        .delete()
+        .eq("id", student.id);
+
+      if (profileError) throw profileError;
+
+      // 4) تحديث الواجهة
+      setUsers((prev) => prev.filter((u) => u.id !== student.id));
+      setActiveAttemptsMap((prev) => {
+        const copy = { ...prev };
+        delete copy[student.id];
+        return copy;
+      });
+
+      toast.success(`تم حذف الطالب "${student.name}" بنجاح`);
+      handleDeleteStudentCancel();
+      fetchStats();
+      fetchBatches();
+    } catch (err) {
+      console.error("خطأ في حذف الطالب:", err);
+      toast.error("فشل حذف الطالب: " + err.message);
+      setDeleteStudentDialog((prev) => ({ ...prev, deleting: false }));
+    }
   };
 
   // ===== جلب الجلسات (كشوف النتائج) =====
@@ -386,156 +507,148 @@ const fetchAdminProfile = useCallback(async () => {
   }, []);
 
   // ===== جلب نتائج الجلسة =====
-  // ===== جلب نتائج الجلسة =====
-const fetchBatchResults = useCallback(async (batchId, selectedBranch = null) => {
-  setResultsLoading(true);
-  setSelectedBranchView(selectedBranch);
-  try {
-    const { data: attempts, error: attemptsError } = await supabase
-      .from("attempts")
-      .select(`id, student_id, profiles!inner (name, branch, school)`)
-      .eq("batch_id", batchId);
+  const fetchBatchResults = useCallback(async (batchId, selectedBranch = null) => {
+    setResultsLoading(true);
+    setSelectedBranchView(selectedBranch);
+    try {
+      const { data: attempts, error: attemptsError } = await supabase
+        .from("attempts")
+        .select(`id, student_id, profiles!inner (name, branch, school)`)
+        .eq("batch_id", batchId);
 
-    if (attemptsError) throw attemptsError;
-    if (!attempts?.length) throw new Error("لا توجد محاولات في هذا الكشف");
+      if (attemptsError) throw attemptsError;
+      if (!attempts?.length) throw new Error("لا توجد محاولات في هذا الكشف");
 
-    const attemptIds = attempts.map(a => a.id);
+      const attemptIds = attempts.map(a => a.id);
 
-    const { data: resultsData, error: resultsError } = await supabase
-      .from("results")
-      .select(`id, score, student_id, subject_id, attempt_id, subjects!inner (id, name)`)
-      .in("attempt_id", attemptIds);
+      const { data: resultsData, error: resultsError } = await supabase
+        .from("results")
+        .select(`id, score, student_id, subject_id, attempt_id, subjects!inner (id, name)`)
+        .in("attempt_id", attemptIds);
 
-    if (resultsError) throw resultsError;
+      if (resultsError) throw resultsError;
 
-    if (!resultsData || resultsData.length === 0) {
-      toast.info("لا توجد نتائج محفوظة لهذا الكشف بعد");
-      setScientificResults({ subjects: [], students: [] });
-      setLiteraryResults({ subjects: [], students: [] });
-      setSelectedBatch(batchId);
-      setResultsLoading(false);
-      return;
-    }
-
-    const englishResults = resultsData.filter(r =>
-      r.subjects?.name?.includes(ENGLISH_SUBJECT_KEYWORD)
-    );
-
-    if (englishResults.length === 0) {
-      toast.info("لا توجد نتائج إنجليزية لهذا الكشف");
-      setScientificResults({ subjects: [], students: [] });
-      setLiteraryResults({ subjects: [], students: [] });
-      setSelectedBatch(batchId);
-      setResultsLoading(false);
-      return;
-    }
-
-    // ============================================================
-    // ✅ التعديل: حساب مجموع الدرجات من attempt_questions
-    // لكل محاولة على حدة (مش من الأسئلة النشطة حالياً)
-    // ============================================================
-    const { data: attemptQuestionsData, error: aqError } = await supabase
-      .from("attempt_questions")
-      .select("attempt_id, subject_id, questions(degree)")
-      .in("attempt_id", attemptIds);
-
-    if (aqError) throw aqError;
-
-    // خريطة: attempt_id -> subject_id -> مجموع الدرجات
-    const attemptSubjectTotalMap = new Map();
-    (attemptQuestionsData || []).forEach((aq) => {
-      const degree = aq.questions?.degree || 0;
-      if (!attemptSubjectTotalMap.has(aq.attempt_id)) {
-        attemptSubjectTotalMap.set(aq.attempt_id, new Map());
+      if (!resultsData || resultsData.length === 0) {
+        toast.info("لا توجد نتائج محفوظة لهذا الكشف بعد");
+        setScientificResults({ subjects: [], students: [] });
+        setLiteraryResults({ subjects: [], students: [] });
+        setSelectedBatch(batchId);
+        setResultsLoading(false);
+        return;
       }
-      const subjMap = attemptSubjectTotalMap.get(aq.attempt_id);
-      subjMap.set(aq.subject_id, (subjMap.get(aq.subject_id) || 0) + degree);
-    });
 
-    // دالة مساعدة: المجموع الخاص بمحاولة معينة في مادة معينة
-    const getTotalMarksForAttempt = (attemptId, subjectId) => {
-      const val = attemptSubjectTotalMap.get(attemptId)?.get(subjectId);
-      return val && val > 0 ? val : 40; // fallback فقط لو مفيش بيانات
-    };
+      const englishResults = resultsData.filter(r =>
+        r.subjects?.name?.includes(ENGLISH_SUBJECT_KEYWORD)
+      );
 
-    const attemptStudentMap = new Map();
-    attempts.forEach(attempt => {
-      attemptStudentMap.set(attempt.id, {
-        name: attempt.profiles?.name || "غير معروف",
-        branch: attempt.profiles?.branch || "",
-        school: attempt.profiles?.school || "",
+      if (englishResults.length === 0) {
+        toast.info("لا توجد نتائج إنجليزية لهذا الكشف");
+        setScientificResults({ subjects: [], students: [] });
+        setLiteraryResults({ subjects: [], students: [] });
+        setSelectedBatch(batchId);
+        setResultsLoading(false);
+        return;
+      }
+
+      const { data: attemptQuestionsData, error: aqError } = await supabase
+        .from("attempt_questions")
+        .select("attempt_id, subject_id, questions(degree)")
+        .in("attempt_id", attemptIds);
+
+      if (aqError) throw aqError;
+
+      const attemptSubjectTotalMap = new Map();
+      (attemptQuestionsData || []).forEach((aq) => {
+        const degree = aq.questions?.degree || 0;
+        if (!attemptSubjectTotalMap.has(aq.attempt_id)) {
+          attemptSubjectTotalMap.set(aq.attempt_id, new Map());
+        }
+        const subjMap = attemptSubjectTotalMap.get(aq.attempt_id);
+        subjMap.set(aq.subject_id, (subjMap.get(aq.subject_id) || 0) + degree);
       });
-    });
 
-    const allSubjectsSet = new Set();
-    const studentMap = new Map();
-
-    englishResults.forEach((result) => {
-      const studentId = result.student_id;
-      const attemptId = result.attempt_id;
-      const studentInfo = attemptStudentMap.get(attemptId);
-      if (!studentInfo) return;
-
-      const subjectId = result.subject_id;
-      const subjectName = result.subjects?.name;
-      if (!subjectName) return;
-
-      allSubjectsSet.add(subjectName);
-
-      // ✅ المجموع بقى خاص بالمحاولة نفسها
-      const totalMarks = getTotalMarksForAttempt(attemptId, subjectId);
-      const studentScore = result.score;
-
-      if (!studentMap.has(studentId)) {
-        studentMap.set(studentId, {
-          studentId,
-          studentName: studentInfo.name,
-          branch: studentInfo.branch,
-          school: studentInfo.school,
-          subjects: {}
-        });
-      }
-
-      const studentRecord = studentMap.get(studentId);
-      if (!studentRecord.subjects[subjectName]) {
-        studentRecord.subjects[subjectName] = { score: studentScore, totalMarks };
-      }
-    });
-
-    const subjectsList = Array.from(allSubjectsSet).sort();
-    const scientific = [];
-    const literary = [];
-
-    studentMap.forEach((student) => {
-      if (Object.keys(student.subjects).length === 0) return;
-      const row = {
-        studentName: student.studentName,
-        school: student.school,
-        subjects: student.subjects
+      const getTotalMarksForAttempt = (attemptId, subjectId) => {
+        const val = attemptSubjectTotalMap.get(attemptId)?.get(subjectId);
+        return val && val > 0 ? val : 40;
       };
-      if (student.branch === "العلمي") scientific.push(row);
-      else if (student.branch === "الأدبي") literary.push(row);
-    });
 
-    scientific.sort((a, b) => a.studentName.localeCompare(b.studentName));
-    literary.sort((a, b) => a.studentName.localeCompare(b.studentName));
+      const attemptStudentMap = new Map();
+      attempts.forEach(attempt => {
+        attemptStudentMap.set(attempt.id, {
+          name: attempt.profiles?.name || "غير معروف",
+          branch: attempt.profiles?.branch || "",
+          school: attempt.profiles?.school || "",
+        });
+      });
 
-    setScientificResults({ subjects: getBranchSubjects(subjectsList), students: scientific });
-    setLiteraryResults({ subjects: getBranchSubjects(subjectsList), students: literary });
+      const allSubjectsSet = new Set();
+      const studentMap = new Map();
 
-    setStudentFilter(""); setSubjectFilter(""); setSchoolFilter("");
-    setSelectedBatch(batchId);
+      englishResults.forEach((result) => {
+        const studentId = result.student_id;
+        const attemptId = result.attempt_id;
+        const studentInfo = attemptStudentMap.get(attemptId);
+        if (!studentInfo) return;
 
-    if (selectedBranch === 'scientific' || selectedBranch === 'literary') {
-      setSelectedBranchView(selectedBranch);
+        const subjectId = result.subject_id;
+        const subjectName = result.subjects?.name;
+        if (!subjectName) return;
+
+        allSubjectsSet.add(subjectName);
+
+        const totalMarks = getTotalMarksForAttempt(attemptId, subjectId);
+        const studentScore = result.score;
+
+        if (!studentMap.has(studentId)) {
+          studentMap.set(studentId, {
+            studentId,
+            studentName: studentInfo.name,
+            branch: studentInfo.branch,
+            school: studentInfo.school,
+            subjects: {}
+          });
+        }
+
+        const studentRecord = studentMap.get(studentId);
+        if (!studentRecord.subjects[subjectName]) {
+          studentRecord.subjects[subjectName] = { score: studentScore, totalMarks };
+        }
+      });
+
+      const subjectsList = Array.from(allSubjectsSet).sort();
+      const scientific = [];
+      const literary = [];
+
+      studentMap.forEach((student) => {
+        if (Object.keys(student.subjects).length === 0) return;
+        const row = {
+          studentName: student.studentName,
+          school: student.school,
+          subjects: student.subjects
+        };
+        if (student.branch === "العلمي") scientific.push(row);
+        else if (student.branch === "الأدبي") literary.push(row);
+      });
+
+      scientific.sort((a, b) => a.studentName.localeCompare(b.studentName));
+      literary.sort((a, b) => a.studentName.localeCompare(b.studentName));
+
+      setScientificResults({ subjects: getBranchSubjects(subjectsList), students: scientific });
+      setLiteraryResults({ subjects: getBranchSubjects(subjectsList), students: literary });
+
+      setStudentFilter(""); setSubjectFilter(""); setSchoolFilter("");
+      setSelectedBatch(batchId);
+
+      if (selectedBranch === 'scientific' || selectedBranch === 'literary') {
+        setSelectedBranchView(selectedBranch);
+      }
+    } catch (error) {
+      console.error("Error fetching batch results:", error);
+      toast.error("فشل جلب نتائج الكشف: " + error.message);
+    } finally {
+      setResultsLoading(false);
     }
-  } catch (error) {
-    console.error("Error fetching batch results:", error);
-    toast.error("فشل جلب نتائج الكشف: " + error.message);
-  } finally {
-    setResultsLoading(false);
-  }
-}, []);
+  }, []);
 
   const handleDeleteBatch = (batchId) => {
     setConfirmDialog({
@@ -581,7 +694,7 @@ const fetchBatchResults = useCallback(async (batchId, selectedBranch = null) => 
     const filteredStudents = currentStudents.filter(s =>
       s.studentName.includes(studentFilter) &&
       (!subjectFilter || s.subjects[subjectFilter]) &&
-      (!schoolFilter || s.school === schoolFilter) // ⭐ schoolFilter
+      (!schoolFilter || s.school === schoolFilter)
     );
 
     if (filteredStudents.length === 0) {
@@ -591,10 +704,10 @@ const fetchBatchResults = useCallback(async (batchId, selectedBranch = null) => 
 
     const branchName = isScientific ? "العلمي" : "الأدبي";
     const wb = XLSX.utils.book_new();
-    const header = ["اسم الطالب", "المدرسة / المركز", ...filteredSubjects]; // ⭐
+    const header = ["اسم الطالب", "المدرسة / المركز", ...filteredSubjects];
     const dataRows = filteredStudents.map((s, idx) => [
       `${idx + 1}. ${s.studentName}`,
-      s.school || "—", // ⭐
+      s.school || "—",
       ...filteredSubjects.map(subj => {
         const subjData = s.subjects[subj];
         return subjData ? `${subjData.score}/${subjData.totalMarks}` : "—";
@@ -831,7 +944,7 @@ const fetchBatchResults = useCallback(async (batchId, selectedBranch = null) => 
   const filteredDisplayStudents = currentDisplayStudents.filter(s =>
     s.studentName.includes(studentFilter) &&
     (!subjectFilter || s.subjects[subjectFilter]) &&
-    (!schoolFilter || s.school === schoolFilter) // ⭐
+    (!schoolFilter || s.school === schoolFilter)
   );
 
   useEffect(() => {
@@ -872,7 +985,6 @@ const fetchBatchResults = useCallback(async (batchId, selectedBranch = null) => 
           <div className="stat-card">
             <div className="stat-icon-wrapper bg-green"><CheckCircle size={24} /></div>
             <div className="stat-content">
-              {/* ⭐ استبدال "محاولات نشطة" بـ "طلاب دخلوا الامتحان" */}
               <span className="stat-label">طلاب دخلوا الامتحان</span>
               <span className="stat-number">{stats.activeStudents}</span>
             </div>
@@ -894,7 +1006,6 @@ const fetchBatchResults = useCallback(async (batchId, selectedBranch = null) => 
               onChange={(e) => setSearchTerm(e.target.value)} className="search-input" />
           </div>
 
-          {/* ⭐ فلتر المدرسة فقط (تم حذف فلتر المنطقة) */}
           <div className="filter-input-wrapper" style={{ maxWidth: "240px" }}>
             <select
               value={studentSchoolFilter}
@@ -944,11 +1055,29 @@ const fetchBatchResults = useCallback(async (batchId, selectedBranch = null) => 
                     const hasActiveAttempt = activeAttemptsMap[user.id];
                     return (
                       <tr key={user.id}>
+                        {/* ⭐ اسم الطالب + أزرار التعديل والحذف */}
                         <td>
                           <div className="user-cell">
                             <span className="user-name-cell">{user.name || "غير محدد"}</span>
+                            <div className="name-actions">
+                              <button
+                                className="icon-btn-name edit"
+                                onClick={() => handleEditNameClick(user)}
+                                title="تعديل الاسم"
+                              >
+                                <Pencil size={14} />
+                              </button>
+                              <button
+                                className="icon-btn-name delete"
+                                onClick={() => handleDeleteStudentClick(user)}
+                                title="حذف الطالب"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
                           </div>
                         </td>
+
                         <td>
                           <span className="subject-badge" style={{ color: "#475569" }}>
                             {user.branch || "—"}
@@ -1115,7 +1244,6 @@ const fetchBatchResults = useCallback(async (batchId, selectedBranch = null) => 
                           </select>
                           <ChevronDown size={16} className="filter-select-icon" />
                         </div>
-                        {/* ⭐ فلتر المدرسة بدلاً من المنطقة */}
                         <div className="filter-input-wrapper">
                           <select value={schoolFilter} onChange={(e) => setSchoolFilter(e.target.value)}>
                             <option value="">جميع المراكز / المدارس</option>
@@ -1319,6 +1447,108 @@ const fetchBatchResults = useCallback(async (batchId, selectedBranch = null) => 
         </div>
       )}
 
+      {/* ===== ⭐ نافذة تعديل اسم الطالب ===== */}
+      {editNameDialog.isOpen && (
+        <div className="modal-overlay" onClick={handleEditNameCancel}>
+          <div className="edit-name-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="edit-name-header">
+              <div className="edit-name-icon-wrapper">
+                <Pencil size={24} />
+              </div>
+              <h2 className="edit-name-title">تعديل اسم الطالب</h2>
+              <p className="edit-name-subtitle">
+                الاسم الحالي: <strong>{editNameDialog.student?.name || "—"}</strong>
+              </p>
+            </div>
+
+            <div className="edit-name-form">
+              <label>الاسم الجديد</label>
+              <input
+                type="text"
+                value={editNameDialog.newName}
+                onChange={(e) =>
+                  setEditNameDialog((prev) => ({ ...prev, newName: e.target.value }))
+                }
+                placeholder="أدخل الاسم الجديد"
+                autoFocus
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleEditNameSave();
+                  if (e.key === "Escape") handleEditNameCancel();
+                }}
+              />
+            </div>
+
+            <div className="edit-name-actions">
+              <button
+                className="btn-secondary"
+                onClick={handleEditNameCancel}
+                disabled={editNameDialog.saving}
+              >
+                إلغاء
+              </button>
+              <button
+                className="btn-primary"
+                onClick={handleEditNameSave}
+                disabled={editNameDialog.saving}
+              >
+                {editNameDialog.saving ? (
+                  <>
+                    <span className="spinner-small"></span> جاري الحفظ...
+                  </>
+                ) : (
+                  <>
+                    <Check size={16} /> حفظ
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== ⭐ نافذة تأكيد حذف الطالب ===== */}
+      {deleteStudentDialog.isOpen && (
+        <div className="modal-overlay" onClick={handleDeleteStudentCancel}>
+          <div className="delete-student-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="delete-student-icon-wrapper">
+              <Trash2 size={28} />
+            </div>
+            <h2 className="delete-student-title">تأكيد حذف الطالب</h2>
+            <p className="delete-student-message">
+              هل أنت متأكد من حذف الطالب{" "}
+              <strong>"{deleteStudentDialog.student?.name}"</strong>؟
+            </p>
+            <div className="delete-student-warning">
+              ⚠️ سيتم حذف جميع محاولاته ونتائجه نهائيًا. لا يمكن التراجع عن هذا الإجراء.
+            </div>
+            <div className="delete-student-actions">
+              <button
+                className="btn-secondary"
+                onClick={handleDeleteStudentCancel}
+                disabled={deleteStudentDialog.deleting}
+              >
+                إلغاء
+              </button>
+              <button
+                className="btn-danger"
+                onClick={handleConfirmDeleteStudent}
+                disabled={deleteStudentDialog.deleting}
+              >
+                {deleteStudentDialog.deleting ? (
+                  <>
+                    <span className="spinner-small"></span> جاري الحذف...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 size={16} /> نعم، احذف
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ConfirmDialog
         isOpen={confirmDialog.isOpen}
         title="تأكيد حذف الكشف"
@@ -1373,8 +1603,16 @@ const fetchBatchResults = useCallback(async (batchId, selectedBranch = null) => 
         .modern-table th, .modern-table td { padding: 12px 15px; text-align: center; vertical-align: middle; border-bottom: 1px solid #f1f5f9; font-size: 0.9rem; }
         .modern-table th { background: #f8fafc; color: #64748b; font-weight: 700; }
         .modern-table tbody tr:hover { background: #f8fafc; }
-        .user-cell { display: flex; align-items: center; gap: 12px; justify-content: center; }
+        .user-cell { display: flex; align-items: center; gap: 10px; justify-content: center; }
         .user-name-cell { font-weight: 600; color: #1e293b; }
+        /* ⭐ أزرار الاسم (تعديل / حذف) */
+        .name-actions { display: flex; align-items: center; gap: 4px; opacity: 0; transition: opacity 0.2s; }
+        .modern-table tbody tr:hover .name-actions { opacity: 1; }
+        .icon-btn-name { background: none; border: none; cursor: pointer; padding: 4px; border-radius: 6px; display: flex; align-items: center; justify-content: center; transition: 0.2s; }
+        .icon-btn-name.edit { color: #3b82f6; }
+        .icon-btn-name.edit:hover { background: #dbeafe; }
+        .icon-btn-name.delete { color: #dc2626; }
+        .icon-btn-name.delete:hover { background: #fee2e2; }
         .subject-badge { padding: 4px 10px; border-radius: 6px; font-size: 0.85rem; font-weight: 600; }
         .phone-display-row { display: flex; align-items: center; gap: 8px; justify-content: center; }
         .phone-edit-row { display: flex; align-items: center; gap: 6px; justify-content: center; }
@@ -1505,6 +1743,70 @@ const fetchBatchResults = useCallback(async (batchId, selectedBranch = null) => 
         }
         .batch-choice-cancel:hover { background: #f1f5f9; color: #334155; }
 
+        /* ⭐ نافذة تعديل الاسم */
+        .edit-name-modal {
+          background: #ffffff; border-radius: 24px;
+          width: 100%; max-width: 440px;
+          padding: 30px 26px 24px;
+          box-shadow: 0 25px 60px rgba(15, 23, 42, 0.25);
+          animation: slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+          direction: rtl; text-align: center;
+        }
+        .edit-name-header { margin-bottom: 20px; }
+        .edit-name-icon-wrapper {
+          width: 60px; height: 60px; border-radius: 18px;
+          background: linear-gradient(135deg, #dbeafe, #bfdbfe);
+          color: #1d4ed8;
+          display: flex; align-items: center; justify-content: center;
+          margin: 0 auto 14px;
+          box-shadow: 0 8px 20px rgba(59, 130, 246, 0.2);
+        }
+        .edit-name-title { font-size: 1.25rem; font-weight: 800; color: #0f172a; margin: 0 0 6px; }
+        .edit-name-subtitle { font-size: 0.88rem; color: #64748b; margin: 0; }
+        .edit-name-subtitle strong { color: #1e293b; }
+        .edit-name-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 22px; text-align: right; }
+        .edit-name-form label { font-size: 0.85rem; font-weight: 700; color: #334155; }
+        .edit-name-form input {
+          width: 100%; padding: 12px 14px; border-radius: 10px;
+          border: 1px solid #cbd5e1; font-family: inherit;
+          font-size: 0.95rem; outline: none; transition: all 0.2s;
+          background: #ffffff; color: #0f172a;
+        }
+        .edit-name-form input:focus { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12); }
+        .edit-name-actions { display: flex; gap: 10px; justify-content: center; }
+        .edit-name-actions .btn-secondary,
+        .edit-name-actions .btn-primary { padding: 10px 24px; font-size: 0.88rem; }
+
+        /* ⭐ نافذة تأكيد حذف الطالب */
+        .delete-student-modal {
+          background: #ffffff; border-radius: 24px;
+          width: 100%; max-width: 440px;
+          padding: 30px 26px 24px;
+          box-shadow: 0 25px 60px rgba(15, 23, 42, 0.25);
+          animation: slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+          direction: rtl; text-align: center;
+        }
+        .delete-student-icon-wrapper {
+          width: 64px; height: 64px; border-radius: 20px;
+          background: linear-gradient(135deg, #fee2e2, #fecaca);
+          color: #dc2626;
+          display: flex; align-items: center; justify-content: center;
+          margin: 0 auto 16px;
+          box-shadow: 0 8px 20px rgba(220, 38, 38, 0.2);
+        }
+        .delete-student-title { font-size: 1.25rem; font-weight: 800; color: #0f172a; margin: 0 0 10px; }
+        .delete-student-message { font-size: 0.95rem; color: #475569; margin: 0 0 14px; line-height: 1.6; }
+        .delete-student-message strong { color: #dc2626; }
+        .delete-student-warning {
+          background: #fef2f2; border: 1px solid #fecaca; color: #991b1b;
+          padding: 12px 14px; border-radius: 12px;
+          font-size: 0.82rem; font-weight: 600;
+          margin-bottom: 22px; text-align: right; line-height: 1.6;
+        }
+        .delete-student-actions { display: flex; gap: 10px; justify-content: center; }
+        .delete-student-actions .btn-secondary,
+        .delete-student-actions .btn-danger { padding: 10px 24px; font-size: 0.88rem; }
+
         @media (max-width: 480px) {
           .batch-choice-modal { padding: 24px 20px 18px; border-radius: 24px; }
           .batch-choice-title { font-size: 1.15rem; }
@@ -1512,6 +1814,8 @@ const fetchBatchResults = useCallback(async (batchId, selectedBranch = null) => 
           .choice-icon { width: 42px; height: 42px; }
           .choice-title { font-size: 0.95rem; }
           .choice-desc { font-size: 0.78rem; }
+          .edit-name-modal, .delete-student-modal { padding: 24px 20px 18px; }
+          .name-actions { opacity: 1; }
         }
       `}</style>
     </div>
