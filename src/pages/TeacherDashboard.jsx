@@ -1,4 +1,3 @@
-// TeacherDashboard.jsx
 import { useEffect, useState, Fragment } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../supabaseClient";
@@ -6,18 +5,20 @@ import { toast } from "react-hot-toast";
 import {
   PlusCircle, Trash2, BookOpen, Edit2, X, UploadCloud, CheckCircle2, FileText,
   Upload, Download, FileSpreadsheet, FileJson, AlertCircle, Search, Image as ImageIcon,
-  Save, Power, PowerOff, Settings, Info, List
+  Save, Power, PowerOff, Settings, Info, List, ClipboardList
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import Footer from "./Footer";
 import Navbar from "./Navbar";
 import ConfirmDialog from "./ConfirmDialog";
+import TestCreationModal from "./TestCreationModal";
 
 // ============ اللغة الإنجليزية فقط ============
 const ENGLISH_SUBJECT_KEYWORD = "إنجليزية";
 const ALLOW_IMAGE_OPTIONS_KEYWORDS = ["إنجليزية"];
+const CLASSIFICATIONS = ["Reading", "Grammar", "Vocabulary"];
 
-// دوال تحويل الإجابة الصحيحة للرفع الجماعي
+// ============ أدوات مساعدة ============
 const mapCorrectOption = (value) => {
   if (value === undefined || value === "") return null;
   if (!isNaN(value) && [0, 1, 2, 3].includes(Number(value))) return Number(value);
@@ -32,6 +33,17 @@ const mapCorrectOption = (value) => {
 const getCorrectOptionLetter = (correctNumber) =>
   ["A", "B", "C", "D"][correctNumber] || "?";
 
+const normalizeClassification = (val) => {
+  if (!val) return "";
+  const s = String(val).trim();
+  const map = {
+    reading: "Reading",
+    grammar: "Grammar",
+    vocabulary: "Vocabulary",
+  };
+  return map[s.toLowerCase()] || "";
+};
+
 export default function TeacherDashboard() {
   const navigate = useNavigate();
 
@@ -43,6 +55,7 @@ export default function TeacherDashboard() {
   const [editingId, setEditingId] = useState(null);
   const [fetchError, setFetchError] = useState(null);
   const [teacherProfile, setTeacherProfile] = useState(null);
+  const [userId, setUserId] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [passageSearch, setPassageSearch] = useState("");
   const [stats, setStats] = useState({ totalQuestions: 0, totalPassages: 0 });
@@ -60,7 +73,7 @@ export default function TeacherDashboard() {
   const [editingPassage, setEditingPassage] = useState(null);
   const [passageForm, setPassageForm] = useState({ title: "", passage_text: "" });
 
-  // Upload batches (from Supabase)
+  // Upload batches
   const [uploadBatches, setUploadBatches] = useState([]);
 
   // Settings modal
@@ -68,6 +81,9 @@ export default function TeacherDashboard() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [editDuration, setEditDuration] = useState(60);
   const [editQuestionsCount, setEditQuestionsCount] = useState(40);
+
+  // ⭐ Test Creation Modal
+  const [showCreateTest, setShowCreateTest] = useState(false);
 
   // توسيع الدفعة
   const [expandedBatchId, setExpandedBatchId] = useState(null);
@@ -90,12 +106,13 @@ export default function TeacherDashboard() {
     image_url: "",
     unit_number: "",
     branch: "",
-    degree: "1"
+    degree: "1",
+    classification: "",
   });
   const [batchSaving, setBatchSaving] = useState(false);
 
   const [confirmState, setConfirmState] = useState({
-    isOpen: false, title: "", message: "", confirmText: "", cancelText: "", resolve: null
+    isOpen: false, title: "", message: "", confirmText: "", cancelText: "", resolve: null,
   });
 
   const [formData, setFormData] = useState({
@@ -107,7 +124,8 @@ export default function TeacherDashboard() {
     imageA: "", imageB: "", imageC: "", imageD: "",
     unit_number: "",
     branch: "",
-    degree: "1"
+    degree: "1",
+    classification: "",
   });
 
   // ============ Confirmation Helper ============
@@ -119,30 +137,30 @@ export default function TeacherDashboard() {
         message: options.message,
         confirmText: options.confirmText || "تأكيد",
         cancelText: options.cancelText || "إلغاء",
-        resolve
+        resolve,
       });
     });
 
   const handleConfirm = () => {
     if (confirmState.resolve) confirmState.resolve(true);
-    setConfirmState(prev => ({ ...prev, isOpen: false }));
+    setConfirmState((prev) => ({ ...prev, isOpen: false }));
   };
 
   const handleCancel = () => {
     if (confirmState.resolve) confirmState.resolve(false);
-    setConfirmState(prev => ({ ...prev, isOpen: false }));
+    setConfirmState((prev) => ({ ...prev, isOpen: false }));
   };
 
   // ============ Initialization ============
   useEffect(() => {
     const init = async () => {
       try {
-const { data: { session } } = await supabase.auth.getSession();
-const user = session?.user;
-if (!user) {
-  navigate("/login", { replace: true });
-  return;
-}
+        const { data: { session } } = await supabase.auth.getSession();
+        const user = session?.user;
+        if (!user) {
+          navigate("/login", { replace: true });
+          return;
+        }
 
         const { data: profile } = await supabase
           .from("profiles")
@@ -158,6 +176,7 @@ if (!user) {
         }
 
         setTeacherProfile(profile);
+        setUserId(user.id);
         await fetchEnglishSubject();
         fetchPassages();
       } catch (err) {
@@ -166,6 +185,7 @@ if (!user) {
       }
     };
     init();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigate]);
 
   useEffect(() => {
@@ -237,19 +257,17 @@ if (!user) {
     }
   };
 
-const fetchPassages = async () => {
-  const { data, error } = await supabase
-    .from("passages")
-    .select("*")
-    .order("created_at", { ascending: true });
+  const fetchPassages = async () => {
+    const { data, error } = await supabase
+      .from("passages")
+      .select("*")
+      .order("created_at", { ascending: true });
 
-  if (!error && data) {
-    // نحن في تطبيق اللغة الإنجليزية فقط، لذا كل القطع إنجليزية
-    setPassages(data || []);
-  }
-};
+    if (!error && data) {
+      setPassages(data || []);
+    }
+  };
 
-  // ⭐ جلب الدفعات من Supabase
   const fetchUploadBatches = async () => {
     try {
       const { data, error } = await supabase
@@ -312,6 +330,20 @@ const fetchPassages = async () => {
       return;
     }
 
+    // ⭐ التحقق من الحقول الإلزامية الجديدة
+    if (!formData.classification) {
+      toast.error("الرجاء اختيار تصنيف السؤال (Reading / Grammar / Vocabulary)");
+      return;
+    }
+    if (!formData.unit_number) {
+      toast.error("الرجاء إدخال رقم الوحدة");
+      return;
+    }
+    if (formData.classification === "Reading" && !formData.passage_id) {
+      toast.error("أسئلة Reading يجب ربطها بقطعة (Passage)");
+      return;
+    }
+
     setLoading(true);
     try {
       const { data: { user } } = await supabase.auth.getUser();
@@ -324,16 +356,17 @@ const fetchPassages = async () => {
         options: [formData.optionA, formData.optionB, formData.optionC, formData.optionD],
         correct_option: parseInt(formData.correct_option),
         image_url: formData.image_url || null,
-        passage_id: formData.passage_id || null,
+        passage_id: formData.passage_id ? parseInt(formData.passage_id) : null,
         created_at: new Date(),
         image_option_a: formData.imageA || null,
         image_option_b: formData.imageB || null,
         image_option_c: formData.imageC || null,
         image_option_d: formData.imageD || null,
-        unit_number: formData.unit_number ? parseInt(formData.unit_number) : null,
+        unit_number: parseInt(formData.unit_number),
         branch: formData.branch || null,
         degree: parseInt(formData.degree) || 1,
-        is_active: true
+        classification: formData.classification,   // ⭐ NEW
+        is_active: true,
       };
 
       const { error } = await supabase.from("questions").insert([newQuestion]);
@@ -351,6 +384,21 @@ const fetchPassages = async () => {
 
   const handleUpdateQuestion = async (e) => {
     e.preventDefault();
+
+    // ⭐ التحقق من الحقول الإلزامية الجديدة
+    if (!formData.classification) {
+      toast.error("الرجاء اختيار تصنيف السؤال");
+      return;
+    }
+    if (!formData.unit_number) {
+      toast.error("الرجاء إدخال رقم الوحدة");
+      return;
+    }
+    if (formData.classification === "Reading" && !formData.passage_id) {
+      toast.error("أسئلة Reading يجب ربطها بقطعة (Passage)");
+      return;
+    }
+
     setLoading(true);
     try {
       const updatedQuestion = {
@@ -359,13 +407,15 @@ const fetchPassages = async () => {
         options: [formData.optionA, formData.optionB, formData.optionC, formData.optionD],
         correct_option: parseInt(formData.correct_option),
         image_url: formData.image_url || null,
-        passage_id: formData.passage_id || null,
+        passage_id: formData.passage_id ? parseInt(formData.passage_id) : null,
         image_option_a: formData.imageA || null,
         image_option_b: formData.imageB || null,
         image_option_c: formData.imageC || null,
         image_option_d: formData.imageD || null,
-        unit_number: formData.unit_number ? parseInt(formData.unit_number) : null,
-        branch: formData.branch || null
+        unit_number: parseInt(formData.unit_number),
+        branch: formData.branch || null,
+        degree: parseInt(formData.degree) || 1,
+        classification: formData.classification,   // ⭐ NEW
       };
 
       const { error } = await supabase.from("questions").update(updatedQuestion).eq("id", editingId);
@@ -386,7 +436,7 @@ const fetchPassages = async () => {
       title: "حذف السؤال",
       message: "هل أنت متأكد من حذف هذا السؤال؟ لا يمكن التراجع عن هذا الإجراء.",
       confirmText: "حذف",
-      cancelText: "إلغاء"
+      cancelText: "إلغاء",
     });
     if (!confirmed) return;
 
@@ -418,7 +468,8 @@ const fetchPassages = async () => {
       imageD: question.image_option_d || "",
       unit_number: question.unit_number || "",
       branch: question.branch || "",
-      degree: question.degree || "1"
+      degree: question.degree || "1",
+      classification: question.classification || "",   // ⭐ NEW
     });
     setIsEditing(true);
     setEditingId(question.id);
@@ -435,7 +486,8 @@ const fetchPassages = async () => {
       imageA: "", imageB: "", imageC: "", imageD: "",
       unit_number: "",
       branch: "",
-      degree: "1"
+      degree: "1",
+      classification: "",   // ⭐ NEW
     });
     setIsEditing(false);
     setEditingId(null);
@@ -449,7 +501,7 @@ const fetchPassages = async () => {
     const payload = {
       title: passageForm.title,
       passage_text: passageForm.passage_text,
-      subject_id: englishSubject.id
+      subject_id: englishSubject.id,
     };
 
     try {
@@ -474,7 +526,7 @@ const fetchPassages = async () => {
       title: "حذف النص",
       message: "حذف النص سيؤدي إلى فصل الأسئلة المرتبطة به. هل أنت متأكد؟",
       confirmText: "حذف",
-      cancelText: "إلغاء"
+      cancelText: "إلغاء",
     });
     if (!confirmed) return;
     await supabase.from("passages").delete().eq("id", id);
@@ -491,16 +543,16 @@ const fetchPassages = async () => {
         .from("subjects")
         .update({
           duration_minutes: editDuration,
-          questions_count: editQuestionsCount
+          questions_count: editQuestionsCount,
         })
         .eq("id", englishSubject.id);
 
       if (error) throw error;
 
-      setEnglishSubject(prev => ({
+      setEnglishSubject((prev) => ({
         ...prev,
         duration_minutes: editDuration,
-        questions_count: editQuestionsCount
+        questions_count: editQuestionsCount,
       }));
 
       toast.success("تم حفظ الإعدادات بنجاح");
@@ -532,7 +584,7 @@ const fetchPassages = async () => {
 
     rows.forEach((row) => {
       const rowNum = row._row;
-      let questionText = row.question_text || row["نص السؤال"] || row["السؤال"] || "";
+      const questionText = row.question_text || row["نص السؤال"] || row["السؤال"] || "";
       if (!questionText) {
         errors.push(`الصف ${rowNum}: لا يوجد نص للسؤال`);
         return;
@@ -546,12 +598,12 @@ const fetchPassages = async () => {
           || row[`خيار${i + 1}`] || "";
         options.push(opt);
       }
-      if (!options.every(o => o !== undefined)) {
+      if (!options.every((o) => o !== undefined)) {
         errors.push(`الصف ${rowNum}: الخيارات غير مكتملة`);
         return;
       }
 
-      let correctOption = mapCorrectOption(
+      const correctOption = mapCorrectOption(
         row.correct_option || row["الإجابة الصحيحة"] || row["correct"] || row["صحيح"]
       );
       if (correctOption === null || correctOption === undefined) {
@@ -563,15 +615,36 @@ const fetchPassages = async () => {
       const unit = row.unit_number || row["الوحدة"] || row["unit"] || "";
       const branch = row.branch || row["الفرع"] || "";
 
+      // ⭐ قراءة التصنيف والتحقق منه
+      const rawClassification = row.classification || row["التصنيف"] || row["classification "] || "";
+      const classification = normalizeClassification(rawClassification);
+
+      if (!classification) {
+        errors.push(`الصف ${rowNum}: التصنيف مطلوب (Reading / Grammar / Vocabulary)`);
+        return;
+      }
+
+      if (!unit) {
+        errors.push(`الصف ${rowNum}: رقم الوحدة مطلوب`);
+        return;
+      }
+
+      const passageIdRaw = row.passage_id || row["رقم النص"] || row["passage_id"] || "";
+      if (classification === "Reading" && !passageIdRaw) {
+        errors.push(`الصف ${rowNum}: أسئلة Reading يجب ربطها بقطعة (رقم النص)`);
+        return;
+      }
+
       validQuestions.push({
         question_text: questionText.trim(),
         options,
         correct_option: correctOption,
         degree,
-        unit_number: unit ? parseInt(unit) : null,
+        unit_number: parseInt(unit),
         branch: branch || null,
+        classification,   // ⭐ NEW
         image_url: row.image_url || row["الصورة"] || null,
-        passage_id: row.passage_id || row["رقم النص"] || null
+        passage_id: passageIdRaw ? parseInt(passageIdRaw) : null,
       });
     });
 
@@ -586,7 +659,7 @@ const fetchPassages = async () => {
     reader.onload = (e) => {
       try {
         const data = new Uint8Array(e.target.result);
-        const workbook = XLSX.read(data, { type: 'array' });
+        const workbook = XLSX.read(data, { type: "array" });
         const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
         const jsonData = XLSX.utils.sheet_to_json(firstSheet);
         if (!jsonData || jsonData.length === 0) {
@@ -655,7 +728,7 @@ const fetchPassages = async () => {
       if (batchError) throw batchError;
 
       // 2) إدراج الأسئلة
-      const questionsToInsert = bulkPreview.map(q => ({
+      const questionsToInsert = bulkPreview.map((q) => ({
         teacher_id: user.id,
         subject_id: englishSubject.id,
         question_text: q.question_text,
@@ -664,6 +737,7 @@ const fetchPassages = async () => {
         degree: q.degree,
         unit_number: q.unit_number,
         branch: q.branch,
+        classification: q.classification,   // ⭐ NEW
         image_url: q.image_url || null,
         passage_id: q.passage_id ? parseInt(q.passage_id) : null,
         is_active: true,
@@ -698,7 +772,7 @@ const fetchPassages = async () => {
       title: currentlyActive ? "تعطيل الدفعة" : "تفعيل الدفعة",
       message: `هل أنت متأكد من ${currentlyActive ? "تعطيل" : "تفعيل"} أسئلة هذه الدفعة؟`,
       confirmText: currentlyActive ? "تعطيل" : "تفعيل",
-      cancelText: "إلغاء"
+      cancelText: "إلغاء",
     });
     if (!confirmed) return;
 
@@ -707,23 +781,19 @@ const fetchPassages = async () => {
         .from("questions")
         .update({ is_active: !currentlyActive })
         .eq("bulk_batch_id", batchId);
-
       if (qError) throw qError;
 
       const { error: bError } = await supabase
         .from("upload_batches")
         .update({ is_active: !currentlyActive })
         .eq("id", batchId);
-
       if (bError) throw bError;
 
-      setUploadBatches(prev => prev.map(b =>
+      setUploadBatches((prev) => prev.map((b) =>
         b.id === batchId ? { ...b, isActive: !currentlyActive } : b
       ));
 
-      if (expandedBatchId === batchId) {
-        fetchBatchQuestions(batchId);
-      }
+      if (expandedBatchId === batchId) fetchBatchQuestions(batchId);
       toast.success(`تم ${!currentlyActive ? "تفعيل" : "تعطيل"} الدفعة بنجاح`);
     } catch (error) {
       toast.error("حدث خطأ: " + error.message);
@@ -736,9 +806,7 @@ const fetchPassages = async () => {
         .from("questions")
         .update({ is_active: !currentlyActive })
         .eq("id", questionId);
-
       if (error) throw error;
-
       await fetchQuestions();
       toast.success(`تم ${!currentlyActive ? "تفعيل" : "تعطيل"} السؤال`);
     } catch (error) {
@@ -752,7 +820,6 @@ const fetchPassages = async () => {
         .from("questions")
         .update({ is_active: !currentlyActive })
         .eq("id", questionId);
-
       if (error) throw error;
       fetchBatchQuestions(batchId);
       toast.success(`تم ${!currentlyActive ? "تفعيل" : "تعطيل"} السؤال`);
@@ -767,24 +834,21 @@ const fetchPassages = async () => {
       title: `${action} جميع الأسئلة`,
       message: `هل أنت متأكد من ${action} جميع الأسئلة المعروضة حالياً؟`,
       confirmText: action,
-      cancelText: "إلغاء"
+      cancelText: "إلغاء",
     });
     if (!confirmed) return;
 
     try {
-      const questionIds = filteredQuestions.map(q => q.id);
+      const questionIds = filteredQuestions.map((q) => q.id);
       if (questionIds.length === 0) {
         toast.error("لا توجد أسئلة لتحديثها");
         return;
       }
-
       const { error } = await supabase
         .from("questions")
         .update({ is_active: activate })
         .in("id", questionIds);
-
       if (error) throw error;
-
       await fetchQuestions();
       toast.success(`تم ${action} جميع الأسئلة بنجاح`);
     } catch (error) {
@@ -792,31 +856,23 @@ const fetchPassages = async () => {
     }
   };
 
-  // ⭐ حذف الدفعة (CASCADE يحذف الأسئلة تلقائياً)
   const deleteBatchQuestions = async (batchId, batchIndex) => {
     const confirmed = await showConfirm({
       title: "حذف الدفعة نهائياً",
       message: `سيتم حذف الدفعة ${batchIndex + 1} (${uploadBatches[batchIndex].count} سؤال) من قاعدة البيانات نهائياً. لا يمكن التراجع.`,
       confirmText: "حذف نهائي",
-      cancelText: "إلغاء"
+      cancelText: "إلغاء",
     });
     if (!confirmed) return;
 
     try {
-      const { error } = await supabase
-        .from("upload_batches")
-        .delete()
-        .eq("id", batchId);
-
+      const { error } = await supabase.from("upload_batches").delete().eq("id", batchId);
       if (error) throw error;
-
-      setUploadBatches(prev => prev.filter(b => b.id !== batchId));
-
+      setUploadBatches((prev) => prev.filter((b) => b.id !== batchId));
       if (expandedBatchId === batchId) {
         setExpandedBatchId(null);
         setBatchQuestions([]);
       }
-
       toast.success("تم حذف الدفعة وأسئلتها نهائياً");
     } catch (error) {
       toast.error("فشل حذف الدفعة: " + error.message);
@@ -834,7 +890,7 @@ const fetchPassages = async () => {
     }
   };
 
-  // ============ Degree Editing (Manual Questions) ============
+  // ============ Degree Editing ============
   const startEditDegree = (question) => {
     setEditingCellId(question.id);
     setEditDegree(question.degree?.toString() || "1");
@@ -852,7 +908,6 @@ const fetchPassages = async () => {
     }
   };
 
-  // ============ Degree Editing (Batch Questions) ============
   const startEditBatchDegree = (question) => {
     setEditingBatchCellId(question.id);
     setBatchEditDegree(question.degree?.toString() || "1");
@@ -870,7 +925,7 @@ const fetchPassages = async () => {
     }
   };
 
-  // ============ ⭐ Batch Question Edit / Delete ============
+  // ============ Batch Question Edit / Delete ============
   const openBatchQuestionEdit = (q) => {
     const options = q.options || ["", "", "", ""];
     setEditingBatchQuestion(q);
@@ -884,7 +939,8 @@ const fetchPassages = async () => {
       image_url: q.image_url || "",
       unit_number: q.unit_number || "",
       branch: q.branch || "",
-      degree: q.degree || "1"
+      degree: q.degree || "1",
+      classification: q.classification || "",   // ⭐ NEW
     });
     setShowBatchEditModal(true);
   };
@@ -899,13 +955,23 @@ const fetchPassages = async () => {
       image_url: "",
       unit_number: "",
       branch: "",
-      degree: "1"
+      degree: "1",
+      classification: "",   // ⭐ NEW
     });
   };
 
   const handleUpdateBatchQuestion = async (e) => {
     e.preventDefault();
     if (!editingBatchQuestion) return;
+
+    if (!batchFormData.classification) {
+      toast.error("الرجاء اختيار تصنيف السؤال");
+      return;
+    }
+    if (!batchFormData.unit_number) {
+      toast.error("الرجاء إدخال رقم الوحدة");
+      return;
+    }
 
     setBatchSaving(true);
     try {
@@ -919,9 +985,10 @@ const fetchPassages = async () => {
         ],
         correct_option: parseInt(batchFormData.correct_option),
         image_url: batchFormData.image_url || null,
-        unit_number: batchFormData.unit_number ? parseInt(batchFormData.unit_number) : null,
+        unit_number: parseInt(batchFormData.unit_number),
         branch: batchFormData.branch || null,
         degree: parseInt(batchFormData.degree) || 1,
+        classification: batchFormData.classification,   // ⭐ NEW
       };
 
       const { error } = await supabase
@@ -946,28 +1013,22 @@ const fetchPassages = async () => {
       title: "حذف السؤال",
       message: "سيتم حذف هذا السؤال نهائياً من الدفعة. هل أنت متأكد؟",
       confirmText: "حذف",
-      cancelText: "إلغاء"
+      cancelText: "إلغاء",
     });
     if (!confirmed) return;
 
     try {
-      const { error } = await supabase
-        .from("questions")
-        .delete()
-        .eq("id", questionId);
-
+      const { error } = await supabase.from("questions").delete().eq("id", questionId);
       if (error) throw error;
 
-      // تحديث عدد الأسئلة في الدفعة
       const newCount = batchQuestions.length - 1;
       await supabase
         .from("upload_batches")
         .update({ questions_count: newCount })
         .eq("id", expandedBatchId);
 
-      // تحديث القائمة المحلية
-      setBatchQuestions(prev => prev.filter(q => q.id !== questionId));
-      setUploadBatches(prev => prev.map(b =>
+      setBatchQuestions((prev) => prev.filter((q) => q.id !== questionId));
+      setUploadBatches((prev) => prev.map((b) =>
         b.id === expandedBatchId ? { ...b, count: newCount } : b
       ));
 
@@ -989,8 +1050,36 @@ const fetchPassages = async () => {
         "الإجابة الصحيحة": "A",
         "الدرجة": 1,
         "الوحدة": 1,
-        "الفرع": ""
-      }
+        "الفرع": "",
+        "التصنيف": "Grammar",
+        "رقم النص": "",
+      },
+      {
+        "نص السؤال": "What is the main idea of the passage?",
+        "الخيار 1": "Option A",
+        "الخيار 2": "Option B",
+        "الخيار 3": "Option C",
+        "الخيار 4": "Option D",
+        "الإجابة الصحيحة": "B",
+        "الدرجة": 2,
+        "الوحدة": 1,
+        "الفرع": "",
+        "التصنيف": "Reading",
+        "رقم النص": 1,
+      },
+      {
+        "نص السؤال": "The synonym of 'happy' is:",
+        "الخيار 1": "sad",
+        "الخيار 2": "joyful",
+        "الخيار 3": "angry",
+        "الخيار 4": "tired",
+        "الإجابة الصحيحة": "B",
+        "الدرجة": 1,
+        "الوحدة": 1,
+        "الفرع": "",
+        "التصنيف": "Vocabulary",
+        "رقم النص": "",
+      },
     ];
     const worksheet = XLSX.utils.json_to_sheet(sampleData);
     const workbook = XLSX.utils.book_new();
@@ -1005,11 +1094,11 @@ const fetchPassages = async () => {
   };
 
   // ============ Filtering ============
-  const filteredQuestions = questions.filter(q => {
+  const filteredQuestions = questions.filter((q) => {
     return q.question_text?.toLowerCase().includes(searchTerm.toLowerCase());
   });
 
-  const allActive = filteredQuestions.length > 0 && filteredQuestions.every(q => q.is_active);
+  const allActive = filteredQuestions.length > 0 && filteredQuestions.every((q) => q.is_active);
 
   const ImageUploadField = ({ label, imageUrl, onImageChange, onRemove, inputId }) => (
     <div className="form-group" style={{ marginTop: "12px" }}>
@@ -1048,13 +1137,16 @@ const fetchPassages = async () => {
             </p>
           </div>
           <div className="header-actions">
+            <button className="btn-primary btn-create-test" onClick={() => setShowCreateTest(true)}>
+              <ClipboardList size={18} /> إنشاء اختبار جديد
+            </button>
             <button className="btn-secondary" onClick={() => setShowPassageModal(true)}>
               <FileText size={18} /> النصوص (Passages)
             </button>
             <button className="btn-secondary" onClick={() => setShowSettingsModal(true)}>
               <Settings size={18} /> الإعدادات
             </button>
-            <button className="btn-primary" onClick={openBulkModal}>
+            <button className="btn-secondary" onClick={openBulkModal}>
               <Upload size={18} /> رفع جماعي
             </button>
           </div>
@@ -1080,7 +1172,7 @@ const fetchPassages = async () => {
             <div className="stat-icon-wrapper green"><CheckCircle2 size={24} /></div>
             <div className="stat-content">
               <span className="stat-label">المادة</span>
-              <span className="stat-number" style={{ fontSize: '1.2rem' }}>
+              <span className="stat-number" style={{ fontSize: "1.2rem" }}>
                 {englishSubject?.name || "—"}
               </span>
             </div>
@@ -1114,12 +1206,12 @@ const fetchPassages = async () => {
                     className="modern-input"
                     value={englishSubject?.name || "اللغة الإنجليزية"}
                     disabled
-                    style={{ background: '#f1f5f9', cursor: 'not-allowed' }}
+                    style={{ background: "#f1f5f9", cursor: "not-allowed" }}
                   />
                 </div>
 
                 <div className="form-group">
-                  <label>رقم الوحدة</label>
+                  <label>رقم الوحدة <span className="required">*</span></label>
                   <input
                     type="number"
                     className="modern-input"
@@ -1127,7 +1219,24 @@ const fetchPassages = async () => {
                     onChange={(e) => setFormData({ ...formData, unit_number: e.target.value })}
                     placeholder="مثال: 1"
                     min="1"
+                    required
                   />
+                </div>
+
+                {/* ⭐ NEW: التصنيف */}
+                <div className="form-group">
+                  <label>تصنيف السؤال <span className="required">*</span></label>
+                  <select
+                    className="modern-input"
+                    value={formData.classification}
+                    onChange={(e) => setFormData({ ...formData, classification: e.target.value })}
+                    required
+                  >
+                    <option value="">— اختر التصنيف —</option>
+                    {CLASSIFICATIONS.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="form-group">
@@ -1144,17 +1253,35 @@ const fetchPassages = async () => {
                 </div>
 
                 <div className="form-group">
-                  <label>القطعة المرتبطة (Passage)</label>
+                  <label>
+                    القطعة المرتبطة (Passage)
+                    {formData.classification === "Reading" && (
+                      <span className="required"> *</span>
+                    )}
+                  </label>
                   <select
                     className="modern-input"
                     value={formData.passage_id}
                     onChange={(e) => setFormData({ ...formData, passage_id: e.target.value })}
+                    required={formData.classification === "Reading"}
                   >
                     <option value="">بدون نص</option>
-                    {passages.map(p => (
+                    {passages.map((p) => (
                       <option key={p.id} value={p.id}>{p.title}</option>
                     ))}
                   </select>
+                </div>
+
+                <div className="form-group">
+                  <label>الدرجة</label>
+                  <input
+                    type="number"
+                    className="modern-input"
+                    value={formData.degree}
+                    onChange={(e) => setFormData({ ...formData, degree: e.target.value })}
+                    min="1"
+                    max="100"
+                  />
                 </div>
 
                 <div className="form-group full-width">
@@ -1165,7 +1292,7 @@ const fetchPassages = async () => {
                     value={formData.question_text}
                     onChange={(e) => setFormData({ ...formData, question_text: e.target.value })}
                     placeholder="Write the question here..."
-                    style={{ direction: 'ltr', textAlign: 'left' }}
+                    style={{ direction: "ltr", textAlign: "left" }}
                   />
                 </div>
 
@@ -1215,7 +1342,7 @@ const fetchPassages = async () => {
             <div className="form-section alt-bg">
               <h3 className="section-title"><List size={18} /> الخيارات والإجابة الصحيحة</h3>
               <div className="options-grid">
-                {[0, 1, 2, 3].map(idx => {
+                {[0, 1, 2, 3].map((idx) => {
                   const optKey = ["A", "B", "C", "D"][idx];
                   const valueKey = ["optionA", "optionB", "optionC", "optionD"][idx];
                   const imageKey = ["imageA", "imageB", "imageC", "imageD"][idx];
@@ -1232,7 +1359,7 @@ const fetchPassages = async () => {
                           value={formData[valueKey]}
                           onChange={(e) => setFormData({ ...formData, [valueKey]: e.target.value })}
                           placeholder="Option content..."
-                          style={{ direction: 'ltr', textAlign: 'left' }}
+                          style={{ direction: "ltr", textAlign: "left" }}
                         />
                         <ImageUploadField
                           label="صورة إضافية للخيار (اختياري)"
@@ -1260,10 +1387,10 @@ const fetchPassages = async () => {
               <div className="form-group correct-answer-group">
                 <label>الإجابة الصحيحة <span className="required">*</span></label>
                 <div className="correct-answer-selector">
-                  {[0, 1, 2, 3].map(idx => (
+                  {[0, 1, 2, 3].map((idx) => (
                     <label
                       key={idx}
-                      className={`radio-label ${parseInt(formData.correct_option) === idx ? 'selected' : ''}`}
+                      className={`radio-label ${parseInt(formData.correct_option) === idx ? "selected" : ""}`}
                     >
                       <input
                         type="radio"
@@ -1300,13 +1427,12 @@ const fetchPassages = async () => {
               <button
                 className="btn-secondary"
                 onClick={() => toggleAllQuestions(!allActive)}
-                style={{ padding: '8px 16px', fontSize: '0.85rem', whiteSpace: 'nowrap' }}
-                title={allActive ? "تعطيل جميع الأسئلة المعروضة" : "تفعيل جميع الأسئلة المعروضة"}
+                style={{ padding: "8px 16px", fontSize: "0.85rem", whiteSpace: "nowrap" }}
               >
                 {allActive ? <PowerOff size={16} color="#ef4444" /> : <Power size={16} color="#10b981" />}
                 {allActive ? "تعطيل الكل" : "تفعيل الكل"}
               </button>
-              <div className="search-wrapper" style={{ width: '260px' }}>
+              <div className="search-wrapper" style={{ width: "260px" }}>
                 <Search size={16} className="search-icon" />
                 <input
                   type="text"
@@ -1333,7 +1459,7 @@ const fetchPassages = async () => {
                     <th>نص السؤال</th>
                     <th className="text-center">الدرجة</th>
                     <th className="text-center">الإجابة</th>
-                    <th className="text-center" style={{ width: '100px' }}>الإجراءات</th>
+                    <th className="text-center" style={{ width: "100px" }}>الإجراءات</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1341,27 +1467,32 @@ const fetchPassages = async () => {
                     const hasImage = !!q.image_url;
                     const imagesCount = [
                       q.image_option_a, q.image_option_b,
-                      q.image_option_c, q.image_option_d
+                      q.image_option_c, q.image_option_d,
                     ].filter(Boolean).length;
                     return (
-                      <tr key={q.id} className={q.is_active ? '' : 'inactive-row'}>
+                      <tr key={q.id} className={q.is_active ? "" : "inactive-row"}>
                         <td>
-                          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', fontSize: '0.75rem', color: '#64748b' }}>
-                            <span className="badge bg-light" style={{ fontSize: '0.7rem', padding: '2px 6px' }}>
-                              {q.branch || 'عام'}
+                          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", fontSize: "0.75rem", color: "#64748b", justifyContent: "center" }}>
+                            {q.classification && (
+                              <span className={`classification-badge classification-${q.classification.toLowerCase()}`}>
+                                {q.classification}
+                              </span>
+                            )}
+                            <span className="badge bg-light" style={{ fontSize: "0.7rem", padding: "2px 6px" }}>
+                              {q.branch || "عام"}
                             </span>
-                            <span>الوحدة: {q.unit_number || '-'}</span>
+                            <span>الوحدة: {q.unit_number || "-"}</span>
                           </div>
                         </td>
-                        <td className="q-text-cell" title={q.question_text} style={{ maxWidth: '400px' }}>
-                          <span style={{ direction: 'ltr', textAlign: 'left', display: 'inline-block' }}>
+                        <td className="q-text-cell" title={q.question_text} style={{ maxWidth: "400px" }}>
+                          <span style={{ direction: "ltr", textAlign: "left", display: "inline-block" }}>
                             {q.question_text}
                           </span>
                           {hasImage && (
-                            <ImageIcon size={12} style={{ marginRight: '6px', color: '#3b82f6', verticalAlign: 'middle' }} />
+                            <ImageIcon size={12} style={{ marginRight: "6px", color: "#3b82f6", verticalAlign: "middle" }} />
                           )}
                           {imagesCount > 0 && (
-                            <List size={12} style={{ marginRight: '4px', color: '#8b5cf6', verticalAlign: 'middle' }} />
+                            <List size={12} style={{ marginRight: "4px", color: "#8b5cf6", verticalAlign: "middle" }} />
                           )}
                         </td>
                         <td className="text-center">
@@ -1373,14 +1504,14 @@ const fetchPassages = async () => {
                               value={editDegree}
                               onChange={(e) => setEditDegree(e.target.value)}
                               onBlur={() => saveDegreeEdit(q.id)}
-                              onKeyDown={(e) => { if (e.key === 'Enter') saveDegreeEdit(q.id); }}
+                              onKeyDown={(e) => { if (e.key === "Enter") saveDegreeEdit(q.id); }}
                               autoFocus
                               className="modern-input"
-                              style={{ width: '60px', padding: '4px 8px', textAlign: 'center', fontSize: '0.9rem' }}
+                              style={{ width: "60px", padding: "4px 8px", textAlign: "center", fontSize: "0.9rem" }}
                             />
                           ) : (
                             <div
-                              style={{ fontWeight: 700, fontSize: '0.9rem', cursor: 'pointer' }}
+                              style={{ fontWeight: 700, fontSize: "0.9rem", cursor: "pointer" }}
                               onClick={() => startEditDegree(q)}
                             >
                               {q.degree || 1}
@@ -1396,25 +1527,22 @@ const fetchPassages = async () => {
                           <div className="action-buttons">
                             <button
                               className="btn-icon"
-                              style={{ color: q.is_active ? '#f59e0b' : '#10b981', width: '32px', height: '32px' }}
+                              style={{ color: q.is_active ? "#f59e0b" : "#10b981", width: "32px", height: "32px" }}
                               onClick={() => toggleQuestionActive(q.id, q.is_active)}
-                              title={q.is_active ? "تعطيل السؤال" : "تفعيل السؤال"}
                             >
                               {q.is_active ? <PowerOff size={15} /> : <Power size={15} />}
                             </button>
                             <button
                               className="btn-icon edit"
                               onClick={() => loadQuestionForEdit(q)}
-                              title="تعديل"
-                              style={{ width: '32px', height: '32px' }}
+                              style={{ width: "32px", height: "32px" }}
                             >
                               <Edit2 size={15} />
                             </button>
                             <button
                               className="btn-icon delete"
                               onClick={() => deleteQuestion(q.id)}
-                              title="حذف"
-                              style={{ width: '32px', height: '32px' }}
+                              style={{ width: "32px", height: "32px" }}
                             >
                               <Trash2 size={15} />
                             </button>
@@ -1462,16 +1590,16 @@ const fetchPassages = async () => {
                       <tr
                         onClick={() => handleBatchRowClick(batch)}
                         style={{
-                          cursor: 'pointer',
-                          background: expandedBatchId === batch.id ? '#f8fafc' : 'transparent'
+                          cursor: "pointer",
+                          background: expandedBatchId === batch.id ? "#f8fafc" : "transparent",
                         }}
                       >
-                        <td>{new Date(batch.date).toLocaleDateString('ar-SA')}</td>
+                        <td>{new Date(batch.date).toLocaleDateString("ar-SA")}</td>
                         <td><span className="badge bg-slate">{batch.fileName || "ملف غير معروف"}</span></td>
                         <td>{batch.subject}</td>
                         <td className="font-bold">{batch.count}</td>
                         <td>
-                          <span className={`badge ${batch.isActive ? 'active-badge' : 'inactive-badge'}`}>
+                          <span className={`badge ${batch.isActive ? "active-badge" : "inactive-badge"}`}>
                             {batch.isActive ? "نشطة" : "معطلة"}
                           </span>
                         </td>
@@ -1479,16 +1607,14 @@ const fetchPassages = async () => {
                           <div className="action-buttons">
                             <button
                               className="btn-icon"
-                              style={{ color: batch.isActive ? '#f59e0b' : '#10b981' }}
+                              style={{ color: batch.isActive ? "#f59e0b" : "#10b981" }}
                               onClick={() => toggleBatchActive(batch.id, batch.isActive)}
-                              title={batch.isActive ? "تعطيل الدفعة" : "تفعيل الدفعة"}
                             >
                               {batch.isActive ? <PowerOff size={16} /> : <Power size={16} />}
                             </button>
                             <button
                               className="btn-icon delete"
                               onClick={() => deleteBatchQuestions(batch.id, idx)}
-                              title="حذف الدفعة نهائياً"
                             >
                               <Trash2 size={16} />
                             </button>
@@ -1497,136 +1623,116 @@ const fetchPassages = async () => {
                       </tr>
                       {expandedBatchId === batch.id && (
                         <tr>
-                          <td colSpan="6" style={{ padding: '0' }}>
-                            <div style={{ background: '#ffffff', borderTop: '1px solid #e2e8f0', padding: '16px 24px' }}>
+                          <td colSpan="6" style={{ padding: "0" }}>
+                            <div style={{ background: "#ffffff", borderTop: "1px solid #e2e8f0", padding: "16px 24px" }}>
                               {batchLoading ? (
-                                <div style={{ textAlign: 'center', padding: '16px' }}>
+                                <div style={{ textAlign: "center", padding: "16px" }}>
                                   <div className="loading-spinner"></div>
                                   <p>جاري تحميل الأسئلة...</p>
                                 </div>
                               ) : (
                                 <>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px', fontWeight: 700, color: '#475569' }}>
+                                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "12px", fontWeight: 700, color: "#475569" }}>
                                     <span>أسئلة الدفعة ({batchQuestions.length})</span>
                                     <span>
-                                      {batchQuestions.filter(q => q.is_active).length} نشط | {batchQuestions.filter(q => !q.is_active).length} معطل
+                                      {batchQuestions.filter((q) => q.is_active).length} نشط | {batchQuestions.filter((q) => !q.is_active).length} معطل
                                     </span>
                                   </div>
                                   {batchQuestions.length > 0 ? (
-                                    <table className="modern-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                                    <table className="modern-table" style={{ width: "100%", borderCollapse: "collapse" }}>
                                       <thead>
                                         <tr>
                                           <th>نص السؤال</th>
-                                          <th className="text-center">الوسائط</th>
+                                          <th className="text-center">التصنيف</th>
+                                          <th className="text-center">الوحدة</th>
                                           <th className="text-center">الدرجة</th>
                                           <th className="text-center">الإجابة</th>
                                           <th className="text-center">الحالة</th>
-                                          <th className="text-center" style={{ width: '140px' }}>إجراءات</th>
+                                          <th className="text-center" style={{ width: "140px" }}>إجراءات</th>
                                         </tr>
                                       </thead>
                                       <tbody>
-                                        {batchQuestions.map(q => {
-                                          const hasImage = !!q.image_url;
-                                          const imagesCount = [
-                                            q.image_option_a, q.image_option_b,
-                                            q.image_option_c, q.image_option_d
-                                          ].filter(Boolean).length;
-                                          return (
-                                            <tr key={q.id} className={q.is_active ? '' : 'inactive-row'}>
-                                              <td className="q-text-cell" title={q.question_text}>
-                                                <span style={{ direction: 'ltr', textAlign: 'left', display: 'inline-block' }}>
-                                                  {q.question_text}
+                                        {batchQuestions.map((q) => (
+                                          <tr key={q.id} className={q.is_active ? "" : "inactive-row"}>
+                                            <td className="q-text-cell" title={q.question_text}>
+                                              <span style={{ direction: "ltr", textAlign: "left", display: "inline-block" }}>
+                                                {q.question_text}
+                                              </span>
+                                            </td>
+                                            <td className="text-center">
+                                              {q.classification ? (
+                                                <span className={`classification-badge classification-${q.classification.toLowerCase()}`}>
+                                                  {q.classification}
                                                 </span>
-                                                {hasImage && (
-                                                  <ImageIcon size={12} style={{ marginRight: '6px', color: '#3b82f6', verticalAlign: 'middle' }} />
-                                                )}
-                                                {imagesCount > 0 && (
-                                                  <List size={12} style={{ marginRight: '4px', color: '#8b5cf6', verticalAlign: 'middle' }} />
-                                                )}
-                                              </td>
-                                              <td className="text-center">
-                                                <div className="media-badges">
-                                                  {hasImage && (
-                                                    <span className="media-badge blue" title="يحتوي على صورة">
-                                                      <ImageIcon size={14} />
-                                                    </span>
-                                                  )}
-                                                  {imagesCount > 0 && (
-                                                    <span className="media-badge purple" title="صور بالخيارات">
-                                                      <List size={14} />
-                                                    </span>
-                                                  )}
-                                                  {!hasImage && imagesCount === 0 && <span className="text-muted">-</span>}
+                                              ) : (
+                                                <span className="text-muted">—</span>
+                                              )}
+                                            </td>
+                                            <td className="text-center">{q.unit_number || "—"}</td>
+                                            <td className="text-center">
+                                              {editingBatchCellId === q.id ? (
+                                                <input
+                                                  type="number"
+                                                  min="1"
+                                                  max="100"
+                                                  value={batchEditDegree}
+                                                  onChange={(e) => setBatchEditDegree(e.target.value)}
+                                                  onBlur={() => saveBatchDegreeEdit(q.id, batch.id)}
+                                                  onKeyDown={(e) => { if (e.key === "Enter") saveBatchDegreeEdit(q.id, batch.id); }}
+                                                  autoFocus
+                                                  className="modern-input"
+                                                  style={{ width: "60px", padding: "4px 8px", textAlign: "center", fontSize: "0.9rem" }}
+                                                />
+                                              ) : (
+                                                <div
+                                                  style={{ fontWeight: 700, fontSize: "0.9rem", cursor: "pointer" }}
+                                                  onClick={() => startEditBatchDegree(q)}
+                                                >
+                                                  {q.degree || 1}
                                                 </div>
-                                              </td>
-                                              <td className="text-center">
-                                                {editingBatchCellId === q.id ? (
-                                                  <input
-                                                    type="number"
-                                                    min="1"
-                                                    max="100"
-                                                    value={batchEditDegree}
-                                                    onChange={(e) => setBatchEditDegree(e.target.value)}
-                                                    onBlur={() => saveBatchDegreeEdit(q.id, batch.id)}
-                                                    onKeyDown={(e) => { if (e.key === 'Enter') saveBatchDegreeEdit(q.id, batch.id); }}
-                                                    autoFocus
-                                                    className="modern-input"
-                                                    style={{ width: '60px', padding: '4px 8px', textAlign: 'center', fontSize: '0.9rem' }}
-                                                  />
-                                                ) : (
-                                                  <div
-                                                    style={{ fontWeight: 700, fontSize: '0.9rem', cursor: 'pointer' }}
-                                                    onClick={() => startEditBatchDegree(q)}
-                                                  >
-                                                    {q.degree || 1}
-                                                  </div>
-                                                )}
-                                              </td>
-                                              <td className="text-center">
-                                                <span className="correct-badge">
-                                                  {["A", "B", "C", "D"][q.correct_option] || "?"}
-                                                </span>
-                                              </td>
-                                              <td className="text-center">
-                                                <span className={`badge ${q.is_active ? 'active-badge' : 'inactive-badge'}`}>
-                                                  {q.is_active ? "نشط" : "معطل"}
-                                                </span>
-                                              </td>
-                                              <td className="text-center">
-                                                <div className="action-buttons">
-                                                  <button
-                                                    className="btn-icon"
-                                                    style={{ color: q.is_active ? '#f59e0b' : '#10b981', width: '32px', height: '32px' }}
-                                                    onClick={() => toggleBatchQuestionActive(q.id, q.is_active, batch.id)}
-                                                    title={q.is_active ? "تعطيل السؤال" : "تفعيل السؤال"}
-                                                  >
-                                                    {q.is_active ? <PowerOff size={15} /> : <Power size={15} />}
-                                                  </button>
-                                                  <button
-                                                    className="btn-icon edit"
-                                                    onClick={() => openBatchQuestionEdit(q)}
-                                                    title="تعديل"
-                                                    style={{ width: '32px', height: '32px' }}
-                                                  >
-                                                    <Edit2 size={15} />
-                                                  </button>
-                                                  <button
-                                                    className="btn-icon delete"
-                                                    onClick={() => deleteBatchQuestion(q.id)}
-                                                    title="حذف"
-                                                    style={{ width: '32px', height: '32px' }}
-                                                  >
-                                                    <Trash2 size={15} />
-                                                  </button>
-                                                </div>
-                                              </td>
-                                            </tr>
-                                          );
-                                        })}
+                                              )}
+                                            </td>
+                                            <td className="text-center">
+                                              <span className="correct-badge">
+                                                {["A", "B", "C", "D"][q.correct_option] || "?"}
+                                              </span>
+                                            </td>
+                                            <td className="text-center">
+                                              <span className={`badge ${q.is_active ? "active-badge" : "inactive-badge"}`}>
+                                                {q.is_active ? "نشط" : "معطل"}
+                                              </span>
+                                            </td>
+                                            <td className="text-center">
+                                              <div className="action-buttons">
+                                                <button
+                                                  className="btn-icon"
+                                                  style={{ color: q.is_active ? "#f59e0b" : "#10b981", width: "32px", height: "32px" }}
+                                                  onClick={() => toggleBatchQuestionActive(q.id, q.is_active, batch.id)}
+                                                >
+                                                  {q.is_active ? <PowerOff size={15} /> : <Power size={15} />}
+                                                </button>
+                                                <button
+                                                  className="btn-icon edit"
+                                                  onClick={() => openBatchQuestionEdit(q)}
+                                                  style={{ width: "32px", height: "32px" }}
+                                                >
+                                                  <Edit2 size={15} />
+                                                </button>
+                                                <button
+                                                  className="btn-icon delete"
+                                                  onClick={() => deleteBatchQuestion(q.id)}
+                                                  style={{ width: "32px", height: "32px" }}
+                                                >
+                                                  <Trash2 size={15} />
+                                                </button>
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        ))}
                                       </tbody>
                                     </table>
                                   ) : (
-                                    <div className="empty-state" style={{ padding: '20px' }}>
+                                    <div className="empty-state" style={{ padding: "20px" }}>
                                       <p>لا توجد أسئلة في هذه الدفعة</p>
                                     </div>
                                   )}
@@ -1661,12 +1767,12 @@ const fetchPassages = async () => {
             setPassageForm({ title: "", passage_text: "" });
           }}
         >
-          <div className="modal-container" style={{ maxWidth: '850px' }} onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header" style={{ background: 'linear-gradient(135deg, #fef3c7, #ffffff)' }}>
+          <div className="modal-container" style={{ maxWidth: "850px" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header" style={{ background: "linear-gradient(135deg, #fef3c7, #ffffff)" }}>
               <h3>
-                <FileText size={20} style={{ color: '#d97706' }} />
-                <span style={{ color: '#0f172a' }}>
-                  {editingPassage ? 'تعديل النص' : 'إدارة نصوص القراءة (Passages)'}
+                <FileText size={20} style={{ color: "#d97706" }} />
+                <span style={{ color: "#0f172a" }}>
+                  {editingPassage ? "تعديل النص" : "إدارة نصوص القراءة (Passages)"}
                 </span>
               </h3>
               <button
@@ -1681,157 +1787,99 @@ const fetchPassages = async () => {
               </button>
             </div>
 
-            <div className="modal-body" style={{ maxHeight: '70vh', overflowY: 'auto', padding: '20px' }}>
-              <div style={{
-                background: '#ffffff',
-                borderRadius: '16px',
-                padding: '20px',
-                marginBottom: '24px',
-                border: '1px solid #e2e8f0'
-              }}>
-                <h4 style={{ margin: '0 0 16px', fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '8px', color: '#0f172a' }}>
-                  {editingPassage ? <Edit2 size={18} style={{ color: '#d97706' }} /> : <PlusCircle size={18} style={{ color: '#059669' }} />}
-                  {editingPassage ? 'تعديل النص' : 'إضافة نص جديد'}
+            <div className="modal-body" style={{ maxHeight: "70vh", overflowY: "auto", padding: "20px" }}>
+              <div style={{ background: "#ffffff", borderRadius: "16px", padding: "20px", marginBottom: "24px", border: "1px solid #e2e8f0" }}>
+                <h4 style={{ margin: "0 0 16px", fontSize: "1.1rem", display: "flex", alignItems: "center", gap: "8px", color: "#0f172a" }}>
+                  {editingPassage ? <Edit2 size={18} style={{ color: "#d97706" }} /> : <PlusCircle size={18} style={{ color: "#059669" }} />}
+                  {editingPassage ? "تعديل النص" : "إضافة نص جديد"}
                 </h4>
                 <form onSubmit={handleAddPassage}>
-                  <div className="form-group full-width" style={{ marginBottom: '16px' }}>
+                  <div className="form-group full-width" style={{ marginBottom: "16px" }}>
                     <label>عنوان النص <span className="required">*</span></label>
                     <input
                       type="text"
                       className="modern-input"
                       required
                       value={passageForm.title}
-                      onChange={e => setPassageForm({ ...passageForm, title: e.target.value })}
+                      onChange={(e) => setPassageForm({ ...passageForm, title: e.target.value })}
                       placeholder="Daily Routine"
-                      style={{ direction: 'ltr', textAlign: 'left' }}
+                      style={{ direction: "ltr", textAlign: "left" }}
                     />
                   </div>
-                  <div className="form-group full-width" style={{ marginBottom: '16px' }}>
+                  <div className="form-group full-width" style={{ marginBottom: "16px" }}>
                     <label>نص القطعة <span className="required">*</span></label>
                     <textarea
                       className="modern-input textarea-input"
                       required
                       rows="6"
                       value={passageForm.passage_text}
-                      onChange={e => setPassageForm({ ...passageForm, passage_text: e.target.value })}
+                      onChange={(e) => setPassageForm({ ...passageForm, passage_text: e.target.value })}
                       placeholder="Enter the full passage text here..."
-                      style={{
-                        minHeight: '140px',
-                        lineHeight: '1.9',
-                        textAlign: 'left',
-                        direction: 'ltr',
-                        fontSize: '0.95rem'
-                      }}
+                      style={{ minHeight: "140px", lineHeight: "1.9", textAlign: "left", direction: "ltr", fontSize: "0.95rem" }}
                     />
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: "12px" }}>
                     {editingPassage ? (
                       <>
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          onClick={() => {
-                            setEditingPassage(null);
-                            setPassageForm({ title: "", passage_text: "" });
-                          }}
-                        >
-                          إلغاء
-                        </button>
-                        <button type="submit" className="btn-primary" style={{ background: '#d97706' }}>
-                          <Save size={18} /> تحديث النص
-                        </button>
+                        <button type="button" className="btn-secondary" onClick={() => { setEditingPassage(null); setPassageForm({ title: "", passage_text: "" }); }}>إلغاء</button>
+                        <button type="submit" className="btn-primary" style={{ background: "#d97706" }}><Save size={18} /> تحديث النص</button>
                       </>
                     ) : (
                       <>
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          onClick={() => {
-                            setShowPassageModal(false);
-                            setPassageForm({ title: "", passage_text: "" });
-                          }}
-                        >
-                          إلغاء
-                        </button>
-                        <button type="submit" className="btn-primary">
-                          <PlusCircle size={18} /> إضافة النص
-                        </button>
+                        <button type="button" className="btn-secondary" onClick={() => { setShowPassageModal(false); setPassageForm({ title: "", passage_text: "" }); }}>إلغاء</button>
+                        <button type="submit" className="btn-primary"><PlusCircle size={18} /> إضافة النص</button>
                       </>
                     )}
                   </div>
                 </form>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-                <h4 style={{ margin: 0, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <FileText size={18} style={{ color: '#d97706' }} />
-                  النصوص الحالية
-                  <span style={{
-                    background: '#fef3c7',
-                    color: '#92400e',
-                    padding: '2px 10px',
-                    borderRadius: '20px',
-                    fontSize: '0.8rem',
-                    fontWeight: 700
-                  }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
+                <h4 style={{ margin: 0, fontSize: "1rem", display: "flex", alignItems: "center", gap: "8px" }}>
+                  <FileText size={18} style={{ color: "#d97706" }} /> النصوص الحالية
+                  <span style={{ background: "#fef3c7", color: "#92400e", padding: "2px 10px", borderRadius: "20px", fontSize: "0.8rem", fontWeight: 700 }}>
                     {passages.length}
                   </span>
                 </h4>
-                <div className="search-wrapper" style={{ width: '240px' }}>
+                <div className="search-wrapper" style={{ width: "240px" }}>
                   <Search size={16} className="search-icon" />
                   <input
                     type="text"
                     placeholder="ابحث عن نص..."
                     className="search-input"
-                    style={{ width: '100%', padding: '8px 35px 8px 12px' }}
+                    style={{ width: "100%", padding: "8px 35px 8px 12px" }}
                     value={passageSearch}
                     onChange={(e) => setPassageSearch(e.target.value)}
                   />
                 </div>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                 {passages.length > 0 ? (
                   passages
-                    .filter(p => !passageSearch.trim() || p.title.toLowerCase().includes(passageSearch.toLowerCase()))
-                    .map(p => (
-                      <div
-                        key={p.id}
-                        style={{
-                          background: '#ffffff',
-                          borderRadius: '12px',
-                          padding: '16px 20px',
-                          border: '1px solid #e2e8f0',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center'
-                        }}
-                      >
+                    .filter((p) => !passageSearch.trim() || p.title.toLowerCase().includes(passageSearch.toLowerCase()))
+                    .map((p) => (
+                      <div key={p.id} style={{ background: "#ffffff", borderRadius: "12px", padding: "16px 20px", border: "1px solid #e2e8f0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                         <div style={{ flex: 1 }}>
-                          <div style={{ fontWeight: 700, fontSize: '1rem', color: '#0f172a', marginBottom: '4px' }}>
+                          <div style={{ fontWeight: 700, fontSize: "1rem", color: "#0f172a", marginBottom: "4px" }}>
                             {p.title}
                           </div>
-                          <div style={{ fontSize: '0.78rem', color: '#94a3b8', direction: 'ltr', textAlign: 'left' }}>
-                            {p.passage_text.length > 100 ? p.passage_text.substring(0, 100) + '...' : p.passage_text}
+                          <div style={{ fontSize: "0.78rem", color: "#94a3b8", direction: "ltr", textAlign: "left" }}>
+                            {p.passage_text.length > 100 ? p.passage_text.substring(0, 100) + "..." : p.passage_text}
                           </div>
                         </div>
-                        <div className="action-buttons" style={{ gap: '4px', marginRight: '12px' }}>
+                        <div className="action-buttons" style={{ gap: "4px", marginRight: "12px" }}>
                           <button
                             className="btn-icon edit"
-                            onClick={() => {
-                              setEditingPassage(p);
-                              setPassageForm({ title: p.title, passage_text: p.passage_text });
-                            }}
-                            title="تعديل"
-                            style={{ width: '32px', height: '32px' }}
+                            onClick={() => { setEditingPassage(p); setPassageForm({ title: p.title, passage_text: p.passage_text }); }}
+                            style={{ width: "32px", height: "32px" }}
                           >
                             <Edit2 size={16} />
                           </button>
                           <button
                             className="btn-icon delete"
                             onClick={() => deletePassage(p.id)}
-                            title="حذف"
-                            style={{ width: '32px', height: '32px' }}
+                            style={{ width: "32px", height: "32px" }}
                           >
                             <Trash2 size={16} />
                           </button>
@@ -1839,8 +1887,8 @@ const fetchPassages = async () => {
                       </div>
                     ))
                 ) : (
-                  <div style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
-                    <FileText size={32} strokeWidth={1} style={{ marginBottom: '12px' }} />
+                  <div style={{ textAlign: "center", padding: "40px", color: "#94a3b8" }}>
+                    <FileText size={32} strokeWidth={1} style={{ marginBottom: "12px" }} />
                     <p>لا توجد نصوص قرائية بعد</p>
                   </div>
                 )}
@@ -1850,31 +1898,23 @@ const fetchPassages = async () => {
         </div>
       )}
 
-      {/* ============ ⭐ Batch Question Edit Modal ============ */}
+      {/* ============ Batch Question Edit Modal ============ */}
       {showBatchEditModal && editingBatchQuestion && (
         <div className="modal-backdrop" onClick={closeBatchEditModal}>
-          <div
-            className="modal-container"
-            onClick={(e) => e.stopPropagation()}
-            style={{ maxWidth: '750px' }}
-          >
-            <div className="modal-header" style={{ background: 'linear-gradient(135deg, #dbeafe, #ffffff)' }}>
+          <div className="modal-container" onClick={(e) => e.stopPropagation()} style={{ maxWidth: "750px" }}>
+            <div className="modal-header" style={{ background: "linear-gradient(135deg, #dbeafe, #ffffff)" }}>
               <h3>
-                <Edit2 size={20} style={{ color: '#2563eb' }} />
-                <span style={{ color: '#0f172a' }}>تعديل السؤال</span>
+                <Edit2 size={20} style={{ color: "#2563eb" }} />
+                <span style={{ color: "#0f172a" }}>تعديل السؤال</span>
               </h3>
-              <button className="btn-close" onClick={closeBatchEditModal}>
-                <X size={20} />
-              </button>
+              <button className="btn-close" onClick={closeBatchEditModal}><X size={20} /></button>
             </div>
 
             <form onSubmit={handleUpdateBatchQuestion}>
-              <div className="modal-body" style={{ maxHeight: '70vh', overflowY: 'auto', padding: '24px' }}>
-
-                {/* رقم الوحدة والفرع */}
-                <div className="form-grid" style={{ marginBottom: '20px' }}>
+              <div className="modal-body" style={{ maxHeight: "70vh", overflowY: "auto", padding: "24px" }}>
+                <div className="form-grid" style={{ marginBottom: "20px" }}>
                   <div className="form-group">
-                    <label>رقم الوحدة</label>
+                    <label>رقم الوحدة <span className="required">*</span></label>
                     <input
                       type="number"
                       className="modern-input"
@@ -1882,7 +1922,23 @@ const fetchPassages = async () => {
                       onChange={(e) => setBatchFormData({ ...batchFormData, unit_number: e.target.value })}
                       placeholder="مثال: 1"
                       min="1"
+                      required
                     />
+                  </div>
+
+                  <div className="form-group">
+                    <label>تصنيف السؤال <span className="required">*</span></label>
+                    <select
+                      className="modern-input"
+                      value={batchFormData.classification}
+                      onChange={(e) => setBatchFormData({ ...batchFormData, classification: e.target.value })}
+                      required
+                    >
+                      <option value="">— اختر التصنيف —</option>
+                      {CLASSIFICATIONS.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
                   </div>
 
                   <div className="form-group">
@@ -1897,10 +1953,21 @@ const fetchPassages = async () => {
                       <option value="الأدبي">الأدبي</option>
                     </select>
                   </div>
+
+                  <div className="form-group">
+                    <label>الدرجة</label>
+                    <input
+                      type="number"
+                      className="modern-input"
+                      value={batchFormData.degree}
+                      onChange={(e) => setBatchFormData({ ...batchFormData, degree: e.target.value })}
+                      min="1"
+                      max="100"
+                    />
+                  </div>
                 </div>
 
-                {/* نص السؤال */}
-                <div className="form-group full-width" style={{ marginBottom: '20px' }}>
+                <div className="form-group full-width" style={{ marginBottom: "20px" }}>
                   <label>نص السؤال <span className="required">*</span></label>
                   <textarea
                     required
@@ -1908,17 +1975,16 @@ const fetchPassages = async () => {
                     value={batchFormData.question_text}
                     onChange={(e) => setBatchFormData({ ...batchFormData, question_text: e.target.value })}
                     placeholder="Write the question here..."
-                    style={{ direction: 'ltr', textAlign: 'left' }}
+                    style={{ direction: "ltr", textAlign: "left" }}
                   />
                 </div>
 
-                {/* الخيارات */}
-                <div style={{ marginBottom: '20px' }}>
-                  <label style={{ display: 'block', fontWeight: 600, marginBottom: '12px', fontSize: '0.95rem', color: '#0f172a' }}>
+                <div style={{ marginBottom: "20px" }}>
+                  <label style={{ display: "block", fontWeight: 600, marginBottom: "12px", fontSize: "0.95rem", color: "#0f172a" }}>
                     الخيارات <span className="required">*</span>
                   </label>
                   <div className="options-grid">
-                    {[0, 1, 2, 3].map(idx => {
+                    {[0, 1, 2, 3].map((idx) => {
                       const optKey = ["A", "B", "C", "D"][idx];
                       const valueKey = ["optionA", "optionB", "optionC", "optionD"][idx];
                       return (
@@ -1931,7 +1997,7 @@ const fetchPassages = async () => {
                             value={batchFormData[valueKey]}
                             onChange={(e) => setBatchFormData({ ...batchFormData, [valueKey]: e.target.value })}
                             placeholder="Option content..."
-                            style={{ direction: 'ltr', textAlign: 'left' }}
+                            style={{ direction: "ltr", textAlign: "left" }}
                           />
                         </div>
                       );
@@ -1939,14 +2005,13 @@ const fetchPassages = async () => {
                   </div>
                 </div>
 
-                {/* الإجابة الصحيحة */}
-                <div className="form-group" style={{ marginBottom: '20px' }}>
+                <div className="form-group" style={{ marginBottom: "20px" }}>
                   <label>الإجابة الصحيحة <span className="required">*</span></label>
                   <div className="correct-answer-selector">
-                    {[0, 1, 2, 3].map(idx => (
+                    {[0, 1, 2, 3].map((idx) => (
                       <label
                         key={idx}
-                        className={`radio-label ${parseInt(batchFormData.correct_option) === idx ? 'selected' : ''}`}
+                        className={`radio-label ${parseInt(batchFormData.correct_option) === idx ? "selected" : ""}`}
                       >
                         <input
                           type="radio"
@@ -1961,36 +2026,12 @@ const fetchPassages = async () => {
                     ))}
                   </div>
                 </div>
-
-                {/* الدرجة */}
-                <div className="form-group">
-                  <label>الدرجة</label>
-                  <input
-                    type="number"
-                    className="modern-input"
-                    value={batchFormData.degree}
-                    onChange={(e) => setBatchFormData({ ...batchFormData, degree: e.target.value })}
-                    min="1"
-                    max="100"
-                  />
-                </div>
-
               </div>
 
-              <div className="modal-footer" style={{
-                padding: '9px 24px',
-                borderTop: '1px solid #e2e8f0',
-                display: 'flex',
-                justifyContent: 'flex-end',
-                gap: '12px',
-                background: '#fafafa'
-              }}>
-                <button type="button" className="btn-secondary" onClick={closeBatchEditModal}>
-                  إلغاء
-                </button>
+              <div className="modal-footer" style={{ padding: "16px 24px", borderTop: "1px solid #e2e8f0", display: "flex", justifyContent: "flex-end", gap: "12px", background: "#fafafa" }}>
+                <button type="button" className="btn-secondary" onClick={closeBatchEditModal}>إلغاء</button>
                 <button type="submit" className="btn-primary" disabled={batchSaving}>
-                  <Save size={18} />
-                  {batchSaving ? 'جاري الحفظ...' : 'حفظ التعديلات'}
+                  <Save size={18} /> {batchSaving ? "جاري الحفظ..." : "حفظ التعديلات"}
                 </button>
               </div>
             </form>
@@ -2001,142 +2042,80 @@ const fetchPassages = async () => {
       {/* ============ Bulk Modal ============ */}
       {showBulkModal && (
         <div className="modal-backdrop" onClick={handleCancelBulk}>
-          <div
-            className="modal-container bulk-modal"
-            onClick={(e) => e.stopPropagation()}
-            style={{ maxWidth: '95vw', width: '1200px' }}
-          >
+          <div className="modal-container bulk-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: "95vw", width: "1200px" }}>
             <div className="modal-header">
-              <h3>
-                <Upload size={20} className="icon-accent" /> رفع مجموعة أسئلة اللغة الإنجليزية
-              </h3>
+              <h3><Upload size={20} className="icon-accent" /> رفع مجموعة أسئلة اللغة الإنجليزية</h3>
               <button className="btn-close" onClick={handleCancelBulk}><X size={20} /></button>
             </div>
-            <div className="modal-body" style={{ maxHeight: '80vh', overflowY: 'auto', padding: '24px' }}>
-              <div style={{
-                background: '#eff6ff',
-                border: '1px solid #bfdbfe',
-                color: '#1e40af',
-                padding: '12px 18px',
-                borderRadius: '12px',
-                marginBottom: '20px',
-                fontSize: '0.9rem',
-                fontWeight: 600,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px'
-              }}>
+            <div className="modal-body" style={{ maxHeight: "80vh", overflowY: "auto", padding: "24px" }}>
+              <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", color: "#1e40af", padding: "12px 18px", borderRadius: "12px", marginBottom: "20px", fontSize: "0.9rem", fontWeight: 600, display: "flex", alignItems: "center", gap: "10px" }}>
                 <Info size={18} />
                 سيتم رفع الأسئلة تلقائياً إلى مادة: <strong>{englishSubject?.name || "اللغة الإنجليزية"}</strong>
               </div>
 
-              <div className="form-group" style={{ marginBottom: '16px' }}>
-                <label style={{ marginBottom: '8px', display: 'block', fontWeight: 600, fontSize: '0.95rem' }}>
+              <div style={{ background: "#fef3c7", border: "1px solid #fbbf24", color: "#92400e", padding: "10px 16px", borderRadius: "10px", marginBottom: "20px", fontSize: "0.85rem", fontWeight: 600 }}>
+                ⚠️ يجب أن يحتوي الملف على عمود <strong>التصنيف</strong> (Reading / Grammar / Vocabulary) وعمود <strong>الوحدة</strong>
+                <br />💡 أسئلة Reading يجب ربطها بقطعة (رقم النص)
+              </div>
+
+              <div className="form-group" style={{ marginBottom: "16px" }}>
+                <label style={{ marginBottom: "8px", display: "block", fontWeight: 600, fontSize: "0.95rem" }}>
                   رفع ملف الأسئلة (Excel أو JSON) <span className="required">*</span>
                 </label>
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '6px', justifyContent: 'center' }}>
-                  <label className="btn-secondary" style={{
-                    cursor: 'pointer',
-                    padding: '10px 18px',
-                    fontSize: '0.9rem',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    borderRadius: '10px'
-                  }}>
+                <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "6px", justifyContent: "center" }}>
+                  <label className="btn-secondary" style={{ cursor: "pointer", padding: "10px 18px", fontSize: "0.9rem", display: "inline-flex", alignItems: "center", gap: "8px", borderRadius: "10px" }}>
                     <FileSpreadsheet size={18} />
-                    <input
-                      type="file"
-                      accept=".xlsx,.xls"
-                      style={{ display: 'none' }}
-                      onChange={(e) => e.target.files[0] && handleBulkFileUpload(e.target.files[0])}
-                    />
+                    <input type="file" accept=".xlsx,.xls" style={{ display: "none" }} onChange={(e) => e.target.files[0] && handleBulkFileUpload(e.target.files[0])} />
                     رفع إكسل
                   </label>
-                  <label className="btn-secondary" style={{
-                    cursor: 'pointer',
-                    padding: '10px 18px',
-                    fontSize: '0.9rem',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    borderRadius: '10px'
-                  }}>
+                  <label className="btn-secondary" style={{ cursor: "pointer", padding: "10px 18px", fontSize: "0.9rem", display: "inline-flex", alignItems: "center", gap: "8px", borderRadius: "10px" }}>
                     <FileJson size={18} />
-                    <input
-                      type="file"
-                      accept=".json"
-                      style={{ display: 'none' }}
-                      onChange={(e) => e.target.files[0] && handleBulkJsonUpload(e.target.files[0])}
-                    />
+                    <input type="file" accept=".json" style={{ display: "none" }} onChange={(e) => e.target.files[0] && handleBulkJsonUpload(e.target.files[0])} />
                     رفع JSON
                   </label>
-                  <label className="btn-secondary" onClick={downloadTemplate} style={{
-                    cursor: 'pointer',
-                    padding: '10px 18px',
-                    fontSize: '0.9rem',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    borderRadius: '10px'
-                  }}>
+                  <label className="btn-secondary" onClick={downloadTemplate} style={{ cursor: "pointer", padding: "10px 18px", fontSize: "0.9rem", display: "inline-flex", alignItems: "center", gap: "8px", borderRadius: "10px" }}>
                     <Download size={18} /> تحميل قالب
                   </label>
                 </div>
                 {bulkFileName && (
-                  <p style={{
-                    marginTop: '8px',
-                    color: 'var(--c-text-muted)',
-                    fontSize: '0.85rem',
-                    background: '#f1f5f9',
-                    padding: '8px 12px',
-                    borderRadius: '8px',
-                    display: 'inline-block'
-                  }}>
+                  <p style={{ marginTop: "8px", color: "var(--c-text-muted)", fontSize: "0.85rem", background: "#f1f5f9", padding: "8px 12px", borderRadius: "8px", display: "inline-block" }}>
                     📄 الملف المحدد: <strong>{bulkFileName}</strong>
                   </p>
                 )}
               </div>
 
               {bulkErrors.length > 0 && (
-                <div className="error-banner" style={{ marginTop: '20px', marginBottom: '20px' }}>
+                <div className="error-banner" style={{ marginTop: "20px", marginBottom: "20px" }}>
                   <AlertCircle size={20} />
                   <div style={{ flex: 1 }}>
                     <strong>أخطاء في الملف:</strong>
-                    <ul style={{ margin: '8px 0 0 20px', maxHeight: '150px', overflowY: 'auto' }}>
-                      {bulkErrors.map((err, i) => <li key={i} style={{ marginBottom: '4px' }}>{err}</li>)}
+                    <ul style={{ margin: "8px 0 0 20px", maxHeight: "150px", overflowY: "auto" }}>
+                      {bulkErrors.map((err, i) => <li key={i} style={{ marginBottom: "4px" }}>{err}</li>)}
                     </ul>
                   </div>
                 </div>
               )}
 
               {showBulkPreview && bulkPreview.length > 0 && (
-                <div style={{ marginTop: '20px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                    <h4 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#1e293b' }}>
+                <div style={{ marginTop: "20px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+                    <h4 style={{ fontSize: "1.05rem", fontWeight: 700, color: "#1e293b" }}>
                       📋 معاينة الأسئلة ({bulkPreview.length} سؤال)
                     </h4>
                   </div>
-                  <div className="table-responsive" style={{
-                    maxHeight: '50vh',
-                    overflowY: 'auto',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: '12px'
-                  }}>
-                    <table className="modern-table bulk-preview-table english-content" style={{
-                      minWidth: '900px',
-                      fontSize: '0.85rem',
-                      marginBottom: '0'
-                    }}>
-                      <thead style={{ position: 'sticky', top: 0, zIndex: 2 }}>
+                  <div className="table-responsive" style={{ maxHeight: "50vh", overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: "12px" }}>
+                    <table className="modern-table bulk-preview-table english-content" style={{ minWidth: "1100px", fontSize: "0.85rem", marginBottom: "0" }}>
+                      <thead style={{ position: "sticky", top: 0, zIndex: 2 }}>
                         <tr>
-                          <th style={{ width: '50px', background: '#f8fafc' }}>#</th>
-                          <th style={{ minWidth: '250px', background: '#f8fafc' }}>النص</th>
-                          <th style={{ minWidth: '250px', background: '#f8fafc' }}>الخيارات</th>
-                          <th style={{ width: '90px', background: '#f8fafc' }}>الإجابة</th>
-                          <th style={{ width: '80px', background: '#f8fafc' }}>الوحدة</th>
-                          <th style={{ width: '90px', background: '#f8fafc' }}>الفرع</th>
-                          <th style={{ width: '80px', background: '#f8fafc' }}>الدرجة</th>
+                          <th style={{ width: "50px", background: "#f8fafc" }}>#</th>
+                          <th style={{ minWidth: "250px", background: "#f8fafc" }}>النص</th>
+                          <th style={{ minWidth: "250px", background: "#f8fafc" }}>الخيارات</th>
+                          <th style={{ width: "90px", background: "#f8fafc" }}>الإجابة</th>
+                          <th style={{ width: "110px", background: "#f8fafc" }}>التصنيف</th>
+                          <th style={{ width: "80px", background: "#f8fafc" }}>الوحدة</th>
+                          <th style={{ width: "80px", background: "#f8fafc" }}>النص المرتبط</th>
+                          <th style={{ width: "90px", background: "#f8fafc" }}>الفرع</th>
+                          <th style={{ width: "80px", background: "#f8fafc" }}>الدرجة</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2144,59 +2123,36 @@ const fetchPassages = async () => {
                           const labels = ["A", "B", "C", "D"];
                           const correctLetter = getCorrectOptionLetter(q.correct_option);
                           return (
-                            <tr key={idx} style={{ background: idx % 2 === 0 ? '#ffffff' : '#f8fafc' }}>
-                              <td style={{ fontWeight: 600, color: '#64748b', textAlign: 'center' }}>{idx + 1}</td>
-                              <td className="question-text-cell" style={{
-                                padding: '12px 16px',
-                                textAlign: 'left',
-                                direction: 'ltr',
-                                whiteSpace: 'normal'
-                              }}>
+                            <tr key={idx} style={{ background: idx % 2 === 0 ? "#ffffff" : "#f8fafc" }}>
+                              <td style={{ fontWeight: 600, color: "#64748b", textAlign: "center" }}>{idx + 1}</td>
+                              <td className="question-text-cell" style={{ padding: "12px 16px", textAlign: "left", direction: "ltr", whiteSpace: "normal" }}>
                                 {q.question_text}
                               </td>
-                              <td className="options-cell" style={{
-                                padding: '12px 16px',
-                                textAlign: 'left',
-                                direction: 'ltr',
-                                whiteSpace: 'normal'
-                              }}>
+                              <td className="options-cell" style={{ padding: "12px 16px", textAlign: "left", direction: "ltr", whiteSpace: "normal" }}>
                                 {q.options.map((opt, i) => (
-                                  <div key={i} style={{
-                                    marginBottom: '6px',
-                                    padding: '6px 10px',
-                                    borderRadius: '6px',
-                                    background: i === q.correct_option ? '#dcfce7' : 'transparent',
-                                    color: i === q.correct_option ? '#166534' : '#475569',
-                                    fontWeight: i === q.correct_option ? 600 : 400,
-                                    border: i === q.correct_option ? '1px solid #bbf7d0' : '1px solid transparent',
-                                    textAlign: 'left',
-                                    direction: 'ltr'
-                                  }}>
+                                  <div key={i} style={{ marginBottom: "6px", padding: "6px 10px", borderRadius: "6px", background: i === q.correct_option ? "#dcfce7" : "transparent", color: i === q.correct_option ? "#166534" : "#475569", fontWeight: i === q.correct_option ? 600 : 400, border: i === q.correct_option ? "1px solid #bbf7d0" : "1px solid transparent", textAlign: "left", direction: "ltr" }}>
                                     {labels[i]}) {opt}
                                   </div>
                                 ))}
                               </td>
-                              <td style={{ fontWeight: 'bold', color: '#10b981', fontSize: '1rem', textAlign: 'center' }}>
-                                {correctLetter}
-                              </td>
-                              <td style={{ textAlign: 'center', color: q.unit_number ? '#475569' : '#94a3b8' }}>
-                                {q.unit_number || '—'}
-                              </td>
-                              <td style={{ textAlign: 'center' }}>
-                                <span style={{
-                                  padding: '3px 10px',
-                                  borderRadius: '12px',
-                                  fontSize: '0.8rem',
-                                  fontWeight: 600,
-                                  background: q.branch === 'العلمي' ? '#dbeafe' : q.branch === 'الأدبي' ? '#fee2e2' : '#f1f5f9',
-                                  color: q.branch === 'العلمي' ? '#1e40af' : q.branch === 'الأدبي' ? '#991b1b' : '#475569'
-                                }}>
-                                  {q.branch || 'عام'}
+                              <td style={{ fontWeight: "bold", color: "#10b981", fontSize: "1rem", textAlign: "center" }}>{correctLetter}</td>
+                              <td style={{ textAlign: "center" }}>
+                                <span className={`classification-badge classification-${q.classification.toLowerCase()}`}>
+                                  {q.classification}
                                 </span>
                               </td>
-                              <td style={{ textAlign: 'center', fontWeight: 600, color: '#6366f1' }}>
-                                {q.degree}
+                              <td style={{ textAlign: "center", color: q.unit_number ? "#475569" : "#94a3b8" }}>
+                                {q.unit_number || "—"}
                               </td>
+                              <td style={{ textAlign: "center", color: q.passage_id ? "#475569" : "#94a3b8" }}>
+                                {q.passage_id || "—"}
+                              </td>
+                              <td style={{ textAlign: "center" }}>
+                                <span style={{ padding: "3px 10px", borderRadius: "12px", fontSize: "0.8rem", fontWeight: 600, background: q.branch === "العلمي" ? "#dbeafe" : q.branch === "الأدبي" ? "#fee2e2" : "#f1f5f9", color: q.branch === "العلمي" ? "#1e40af" : q.branch === "الأدبي" ? "#991b1b" : "#475569" }}>
+                                  {q.branch || "عام"}
+                                </span>
+                              </td>
+                              <td style={{ textAlign: "center", fontWeight: 600, color: "#6366f1" }}>{q.degree}</td>
                             </tr>
                           );
                         })}
@@ -2206,24 +2162,9 @@ const fetchPassages = async () => {
                 </div>
               )}
 
-              <div className="modal-footer" style={{
-                padding: '16px 0 0 0',
-                marginTop: '24px',
-                border: 'none',
-                borderTop: '1px solid #e2e8f0',
-                display: 'flex',
-                justifyContent: 'flex-end',
-                gap: '12px'
-              }}>
-                <button className="btn-secondary" onClick={handleCancelBulk} style={{ padding: '10px 24px' }}>
-                  إلغاء
-                </button>
-                <button
-                  className="btn-primary"
-                  onClick={handleBulkSubmit}
-                  disabled={bulkUploading || bulkPreview.length === 0}
-                  style={{ padding: '10px 28px' }}
-                >
+              <div className="modal-footer" style={{ padding: "16px 0 0 0", marginTop: "24px", border: "none", borderTop: "1px solid #e2e8f0", display: "flex", justifyContent: "flex-end", gap: "12px" }}>
+                <button className="btn-secondary" onClick={handleCancelBulk} style={{ padding: "10px 24px" }}>إلغاء</button>
+                <button className="btn-primary" onClick={handleBulkSubmit} disabled={bulkUploading || bulkPreview.length === 0} style={{ padding: "10px 28px" }}>
                   <UploadCloud size={18} />
                   {bulkUploading ? "جاري الرفع..." : `رفع ${bulkPreview.length} سؤال`}
                 </button>
@@ -2238,254 +2179,53 @@ const fetchPassages = async () => {
         <div
           className="modal-backdrop"
           onClick={() => setShowSettingsModal(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 1000,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: 'rgba(0, 0, 0, 0.4)',
-            backdropFilter: 'blur(8px)',
-            padding: '20px'
-          }}
+          style={{ position: "fixed", inset: 0, zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0, 0, 0, 0.4)", backdropFilter: "blur(8px)", padding: "20px" }}
         >
-          <div
-            className="modal-container"
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: '100%',
-              maxWidth: '600px',
-              background: '#ffffff',
-              borderRadius: '24px',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.15)',
-              display: 'flex',
-              flexDirection: 'column',
-              maxHeight: '90vh',
-              overflow: 'hidden'
-            }}
-          >
-            <div style={{
-              padding: '24px 32px',
-              borderBottom: '1px solid #f1f5f9',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center'
-            }}>
+          <div className="modal-container" onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: "600px", background: "#ffffff", borderRadius: "24px", boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.15)", display: "flex", flexDirection: "column", maxHeight: "90vh", overflow: "hidden" }}>
+            <div style={{ padding: "24px 32px", borderBottom: "1px solid #f1f5f9", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: '1.3rem', color: '#1e293b', fontWeight: 800 }}>
+                <h3 style={{ margin: 0, fontSize: "1.3rem", color: "#1e293b", fontWeight: 800 }}>
                   إعدادات اختبار اللغة الإنجليزية
                 </h3>
-                <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: '#64748b' }}>
-                  خصص الوقت وعدد الأسئلة لكل محاولة
+                <p style={{ margin: "4px 0 0 0", fontSize: "0.85rem", color: "#64748b" }}>
+                  خصص الوقت وعدد الأسئلة الافتراضية
                 </p>
               </div>
-              <button
-                onClick={() => setShowSettingsModal(false)}
-                style={{
-                  background: '#f8fafc',
-                  border: '1px solid #f1f5f9',
-                  cursor: 'pointer',
-                  color: '#94a3b8',
-                  padding: '10px',
-                  borderRadius: '12px',
-                  display: 'flex'
-                }}
-              >
+              <button onClick={() => setShowSettingsModal(false)} style={{ background: "#f8fafc", border: "1px solid #f1f5f9", cursor: "pointer", color: "#94a3b8", padding: "10px", borderRadius: "12px", display: "flex" }}>
                 <X size={20} />
               </button>
             </div>
 
-            <div style={{ padding: '32px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
-              <div style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '20px',
-                background: '#f8fafc',
-                borderRadius: '16px',
-                border: '1px solid #e2e8f0'
-              }}>
+            <div style={{ padding: "32px", display: "flex", flexDirection: "column", gap: "24px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "20px", background: "#f8fafc", borderRadius: "16px", border: "1px solid #e2e8f0" }}>
                 <div>
-                  <div style={{ fontWeight: 700, color: '#334155', fontSize: '1rem', marginBottom: '4px' }}>
-                    ⏱️ مدة الاختبار
-                  </div>
-                  <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-                    الوقت المتاح لكل طالب (بالدقائق)
-                  </div>
+                  <div style={{ fontWeight: 700, color: "#334155", fontSize: "1rem", marginBottom: "4px" }}>⏱️ مدة الاختبار</div>
+                  <div style={{ fontSize: "0.8rem", color: "#94a3b8" }}>الوقت المتاح لكل طالب (بالدقائق)</div>
                 </div>
-                <div style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  background: '#ffffff',
-                  borderRadius: '10px',
-                  padding: '4px',
-                  border: '1px solid #e2e8f0'
-                }}>
-                  <button
-                    onClick={() => setEditDuration(Math.max(1, editDuration - 5))}
-                    style={{
-                      width: '32px',
-                      height: '32px',
-                      border: 'none',
-                      background: 'white',
-                      borderRadius: '8px',
-                      cursor: 'pointer',
-                      boxShadow: '0 2px 4px rgba(0,0,0,0.05)',
-                      fontWeight: 700
-                    }}
-                  >
-                    −
-                  </button>
-                  <input
-                    type="number"
-                    value={editDuration}
-                    onChange={(e) => setEditDuration(parseInt(e.target.value) || 1)}
-                    style={{
-                      width: '70px',
-                      textAlign: 'center',
-                      fontWeight: 700,
-                      fontSize: '0.95rem',
-                      color: '#1e293b',
-                      border: 'none',
-                      outline: 'none'
-                    }}
-                    min="1"
-                    max="300"
-                  />
-                  <button
-                    onClick={() => setEditDuration(Math.min(300, editDuration + 5))}
-                    style={{
-                      width: '32px',
-                      height: '32px',
-                      border: 'none',
-                      background: 'white',
-                      borderRadius: '8px',
-                      cursor: 'pointer',
-                      boxShadow: '0 2px 4px rgba(0,0,0,0.05)',
-                      fontWeight: 700
-                    }}
-                  >
-                    +
-                  </button>
+                <div style={{ display: "flex", alignItems: "center", background: "#ffffff", borderRadius: "10px", padding: "4px", border: "1px solid #e2e8f0" }}>
+                  <button onClick={() => setEditDuration(Math.max(1, editDuration - 5))} style={{ width: "32px", height: "32px", border: "none", background: "white", borderRadius: "8px", cursor: "pointer", boxShadow: "0 2px 4px rgba(0,0,0,0.05)", fontWeight: 700 }}>−</button>
+                  <input type="number" value={editDuration} onChange={(e) => setEditDuration(parseInt(e.target.value) || 1)} style={{ width: "70px", textAlign: "center", fontWeight: 700, fontSize: "0.95rem", color: "#1e293b", border: "none", outline: "none" }} min="1" max="300" />
+                  <button onClick={() => setEditDuration(Math.min(300, editDuration + 5))} style={{ width: "32px", height: "32px", border: "none", background: "white", borderRadius: "8px", cursor: "pointer", boxShadow: "0 2px 4px rgba(0,0,0,0.05)", fontWeight: 700 }}>+</button>
                 </div>
               </div>
 
-              <div style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '20px',
-                background: '#f8fafc',
-                borderRadius: '16px',
-                border: '1px solid #e2e8f0'
-              }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "20px", background: "#f8fafc", borderRadius: "16px", border: "1px solid #e2e8f0" }}>
                 <div>
-                  <div style={{ fontWeight: 700, color: '#334155', fontSize: '1rem', marginBottom: '4px' }}>
-                    📝 عدد الأسئلة
-                  </div>
-                  <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-                    عدد الأسئلة المطلوبة لكل محاولة
-                  </div>
+                  <div style={{ fontWeight: 700, color: "#334155", fontSize: "1rem", marginBottom: "4px" }}>📝 عدد الأسئلة الافتراضي</div>
+                  <div style={{ fontSize: "0.8rem", color: "#94a3b8" }}>يُستخدم كاقتراح فقط عند إنشاء اختبار جديد</div>
                 </div>
-                <div style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  background: '#ffffff',
-                  borderRadius: '10px',
-                  padding: '4px',
-                  border: '1px solid #e2e8f0'
-                }}>
-                  <button
-                    onClick={() => setEditQuestionsCount(Math.max(1, editQuestionsCount - 5))}
-                    style={{
-                      width: '32px',
-                      height: '32px',
-                      border: 'none',
-                      background: 'white',
-                      borderRadius: '8px',
-                      cursor: 'pointer',
-                      boxShadow: '0 2px 4px rgba(0,0,0,0.05)',
-                      fontWeight: 700
-                    }}
-                  >
-                    −
-                  </button>
-                  <input
-                    type="number"
-                    value={editQuestionsCount}
-                    onChange={(e) => setEditQuestionsCount(parseInt(e.target.value) || 1)}
-                    style={{
-                      width: '70px',
-                      textAlign: 'center',
-                      fontWeight: 700,
-                      fontSize: '0.95rem',
-                      color: '#1e293b',
-                      border: 'none',
-                      outline: 'none'
-                    }}
-                    min="1"
-                    max="200"
-                  />
-                  <button
-                    onClick={() => setEditQuestionsCount(Math.min(200, editQuestionsCount + 5))}
-                    style={{
-                      width: '32px',
-                      height: '32px',
-                      border: 'none',
-                      background: 'white',
-                      borderRadius: '8px',
-                      cursor: 'pointer',
-                      boxShadow: '0 2px 4px rgba(0,0,0,0.05)',
-                      fontWeight: 700
-                    }}
-                  >
-                    +
-                  </button>
+                <div style={{ display: "flex", alignItems: "center", background: "#ffffff", borderRadius: "10px", padding: "4px", border: "1px solid #e2e8f0" }}>
+                  <button onClick={() => setEditQuestionsCount(Math.max(1, editQuestionsCount - 5))} style={{ width: "32px", height: "32px", border: "none", background: "white", borderRadius: "8px", cursor: "pointer", boxShadow: "0 2px 4px rgba(0,0,0,0.05)", fontWeight: 700 }}>−</button>
+                  <input type="number" value={editQuestionsCount} onChange={(e) => setEditQuestionsCount(parseInt(e.target.value) || 1)} style={{ width: "70px", textAlign: "center", fontWeight: 700, fontSize: "0.95rem", color: "#1e293b", border: "none", outline: "none" }} min="1" max="200" />
+                  <button onClick={() => setEditQuestionsCount(Math.min(200, editQuestionsCount + 5))} style={{ width: "32px", height: "32px", border: "none", background: "white", borderRadius: "8px", cursor: "pointer", boxShadow: "0 2px 4px rgba(0,0,0,0.05)", fontWeight: 700 }}>+</button>
                 </div>
               </div>
             </div>
 
-            <div style={{
-              padding: '24px 32px',
-              borderTop: '1px solid #f1f5f9',
-              background: '#ffffff',
-              display: 'flex',
-              justifyContent: 'flex-end',
-              gap: '12px'
-            }}>
-              <button
-                onClick={() => setShowSettingsModal(false)}
-                style={{
-                  padding: '12px 24px',
-                  borderRadius: '12px',
-                  background: 'transparent',
-                  border: '1px solid #e2e8f0',
-                  color: '#64748b',
-                  fontWeight: 600,
-                  cursor: 'pointer'
-                }}
-              >
-                إلغاء
-              </button>
-              <button
-                onClick={handleSaveSettings}
-                disabled={savingSettings}
-                style={{
-                  padding: '12px 32px',
-                  borderRadius: '12px',
-                  background: '#3b82f6',
-                  border: 'none',
-                  color: '#ffffff',
-                  fontWeight: 700,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  cursor: 'pointer',
-                  boxShadow: '0 10px 15px -3px rgba(59, 130, 246, 0.3)'
-                }}
-              >
-                <Save size={18} /> {savingSettings ? 'جاري الحفظ...' : 'حفظ الإعدادات'}
+            <div style={{ padding: "24px 32px", borderTop: "1px solid #f1f5f9", background: "#ffffff", display: "flex", justifyContent: "flex-end", gap: "12px" }}>
+              <button onClick={() => setShowSettingsModal(false)} style={{ padding: "12px 24px", borderRadius: "12px", background: "transparent", border: "1px solid #e2e8f0", color: "#64748b", fontWeight: 600, cursor: "pointer" }}>إلغاء</button>
+              <button onClick={handleSaveSettings} disabled={savingSettings} style={{ padding: "12px 32px", borderRadius: "12px", background: "#3b82f6", border: "none", color: "#ffffff", fontWeight: 700, display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", boxShadow: "0 10px 15px -3px rgba(59, 130, 246, 0.3)" }}>
+                <Save size={18} /> {savingSettings ? "جاري الحفظ..." : "حفظ الإعدادات"}
               </button>
             </div>
           </div>
@@ -2500,6 +2240,16 @@ const fetchPassages = async () => {
         cancelText={confirmState.cancelText}
         onConfirm={handleConfirm}
         onCancel={handleCancel}
+      />
+
+      {/* ⭐ Test Creation Modal */}
+      <TestCreationModal
+        isOpen={showCreateTest}
+        onClose={() => setShowCreateTest(false)}
+        onCreated={(test) => {
+          toast.success(`تم إنشاء اختبار "${test.title}" - الكشف مفتوح الآن للأدمن`);
+        }}
+        teacherId={userId}
       />
 
       {/* ============ STYLES ============ */}
@@ -2524,376 +2274,153 @@ const fetchPassages = async () => {
           --c-text-body: #334155;
           --c-text-muted: #64748b;
           --c-border: #e2e8f0;
-          --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
-          --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1);
-          --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.05);
-          --shadow-float: 0 20px 25px -5px rgb(0 0 0 / 0.05);
-          --radius-md: 8px;
-          --radius-lg: 12px;
-          --radius-xl: 16px;
-          --radius-2xl: 24px;
         }
 
         * { box-sizing: border-box; margin: 0; }
-        body {
-          margin: 0;
-          background-color: var(--c-bg);
-          font-family: 'Cairo', sans-serif;
-          color: var(--c-text-body);
-          -webkit-font-smoothing: antialiased;
-        }
+        body { margin: 0; background-color: var(--c-bg); font-family: 'Cairo', sans-serif; color: var(--c-text-body); -webkit-font-smoothing: antialiased; }
         .teacher-container { direction: rtl; min-height: 100vh; display: flex; flex-direction: column; }
         .teacher-main { flex: 1; width: 100%; max-width: 1280px; margin: 0 auto; padding: 32px 24px; }
-        .page-title {
-          font-size: 2.25rem; font-weight: 800; color: var(--c-text-main);
-          line-height: 1.2; margin-bottom: 8px; letter-spacing: -0.02em;
-        }
+        .page-title { font-size: 2.25rem; font-weight: 800; color: var(--c-text-main); line-height: 1.2; margin-bottom: 8px; letter-spacing: -0.02em; }
         .page-subtitle { font-size: 1.05rem; color: var(--c-text-muted); font-weight: 500; }
-        .section-title {
-          display: flex; align-items: center; gap: 8px; font-size: 1.15rem;
-          color: var(--c-text-main); margin-bottom: 20px; font-weight: 700;
-          border-bottom: 2px solid var(--c-secondary); padding-bottom: 12px;
-        }
+        .section-title { display: flex; align-items: center; gap: 8px; font-size: 1.15rem; color: var(--c-text-main); margin-bottom: 20px; font-weight: 700; border-bottom: 2px solid var(--c-secondary); padding-bottom: 12px; }
         .icon-accent { color: var(--c-primary); }
         .text-muted { color: var(--c-text-muted); }
-        .page-header {
-          display: flex; justify-content: space-between; align-items: flex-end;
-          margin-bottom: 40px;
-        }
+        .page-header { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 40px; flex-wrap: wrap; gap: 16px; }
         .header-actions { display: flex; gap: 12px; flex-wrap: wrap; }
-        .stats-grid {
-          display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-          gap: 24px; margin-bottom: 40px;
-        }
-        .stat-card {
-          background: var(--c-surface); border-radius: var(--radius-xl); padding: 24px;
-          display: flex; align-items: center; gap: 20px; box-shadow: var(--shadow-sm);
-          border: 1px solid var(--c-border); transition: all 0.3s ease;
-        }
-        .stat-card:hover { transform: translateY(-4px); box-shadow: var(--shadow-lg); }
-        .stat-icon-wrapper {
-          width: 56px; height: 56px; border-radius: var(--radius-lg);
-          display: flex; align-items: center; justify-content: center;
-          color: white; flex-shrink: 0;
-        }
+
+        /* ⭐ زر إنشاء اختبار مميز */
+        .btn-create-test { background: linear-gradient(135deg, #059669, #047857) !important; box-shadow: 0 4px 12px rgba(5, 150, 105, 0.3) !important; }
+        .btn-create-test:hover:not(:disabled) { background: linear-gradient(135deg, #047857, #065f46) !important; }
+
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 24px; margin-bottom: 40px; }
+        .stat-card { background: var(--c-surface); border-radius: 16px; padding: 24px; display: flex; align-items: center; gap: 20px; box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05); border: 1px solid var(--c-border); transition: all 0.3s ease; }
+        .stat-card:hover { transform: translateY(-4px); box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.05); }
+        .stat-icon-wrapper { width: 56px; height: 56px; border-radius: 12px; display: flex; align-items: center; justify-content: center; color: white; flex-shrink: 0; }
         .stat-icon-wrapper.blue { background: linear-gradient(135deg, #60a5fa, #2563eb); }
         .stat-icon-wrapper.purple { background: linear-gradient(135deg, #a78bfa, #7c3aed); }
         .stat-icon-wrapper.green { background: linear-gradient(135deg, #34d399, #059669); }
-        .stat-label {
-          font-size: 0.95rem; font-weight: 600; color: var(--c-text-muted);
-          display: block; margin-bottom: 4px;
-        }
+        .stat-label { font-size: 0.95rem; font-weight: 600; color: var(--c-text-muted); display: block; margin-bottom: 4px; }
         .stat-number { font-size: 2.25rem; font-weight: 800; color: var(--c-text-main); line-height: 1; }
-        .form-card, .table-card {
-          background: var(--c-surface); border-radius: var(--radius-2xl);
-          box-shadow: var(--shadow-md); margin-bottom: 40px; overflow: hidden;
-          border: 1px solid rgba(226, 232, 240, 0.8);
-        }
-        .card-header {
-          padding: 24px 32px; border-bottom: 1px solid var(--c-border);
-          display: flex; justify-content: space-between; align-items: center;
-          background: #fafafa; flex-wrap: wrap; gap: 12px;
-        }
-        .card-title {
-          margin: 0; font-size: 1.25rem; color: var(--c-text-main);
-          display: flex; align-items: center; gap: 12px; font-weight: 700;
-        }
+
+        .form-card, .table-card { background: var(--c-surface); border-radius: 24px; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); margin-bottom: 40px; overflow: hidden; border: 1px solid rgba(226, 232, 240, 0.8); }
+        .card-header { padding: 24px 32px; border-bottom: 1px solid var(--c-border); display: flex; justify-content: space-between; align-items: center; background: #fafafa; flex-wrap: wrap; gap: 12px; }
+        .card-title { margin: 0; font-size: 1.25rem; color: var(--c-text-main); display: flex; align-items: center; gap: 12px; font-weight: 700; }
+
         .question-form { padding: 0; }
         .form-section { padding: 32px; }
         .form-section.alt-bg { background-color: #f8fafc; border-top: 1px solid var(--c-border); }
         .form-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 24px; }
         .options-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; }
         .full-width { grid-column: 1 / -1; }
-        .form-group label {
-          display: block; font-weight: 600; color: var(--c-text-main);
-          margin-bottom: 8px; font-size: 0.95rem;
-        }
-        .sub-label {
-          font-size: 0.85rem !important;
-          color: var(--c-text-muted) !important;
-          font-weight: 500 !important;
-        }
+        .form-group label { display: block; font-weight: 600; color: var(--c-text-main); margin-bottom: 8px; font-size: 0.95rem; }
+        .sub-label { font-size: 0.85rem !important; color: var(--c-text-muted) !important; font-weight: 500 !important; }
         .hint-text { font-weight: normal; color: var(--c-text-muted); font-size: 0.85em; }
         .required { color: var(--c-danger); }
-        .modern-input {
-          width: 100%; padding: 14px 16px; border: 1px solid var(--c-border);
-          border-radius: var(--radius-lg); font-family: 'Cairo', sans-serif;
-          font-size: 1rem; color: var(--c-text-main); background: var(--c-surface);
-          transition: all 0.2s ease;
-        }
-        .modern-input:focus {
-          outline: none; border-color: var(--c-primary);
-          box-shadow: 0 0 0 4px var(--c-primary-light);
-        }
-        .modern-input:disabled {
-          background: #f1f5f9; cursor: not-allowed;
-        }
+
+        .modern-input { width: 100%; padding: 14px 16px; border: 1px solid var(--c-border); border-radius: 12px; font-family: 'Cairo', sans-serif; font-size: 1rem; color: var(--c-text-main); background: var(--c-surface); transition: all 0.2s ease; }
+        .modern-input:focus { outline: none; border-color: var(--c-primary); box-shadow: 0 0 0 4px var(--c-primary-light); }
+        .modern-input:disabled { background: #f1f5f9; cursor: not-allowed; }
         .textarea-input { min-height: 120px; resize: vertical; line-height: 1.6; }
-        .upload-label-large {
-          display: flex; flex-direction: column; align-items: center;
-          justify-content: center; padding: 40px 20px; background: #f8fafc;
-          border: 2px dashed #cbd5e1; border-radius: var(--radius-lg);
-          cursor: pointer; transition: all 0.2s ease; gap: 12px;
-        }
-        .upload-label-large:hover {
-          background: var(--c-primary-light);
-          border-color: var(--c-primary);
-        }
+
+        .upload-label-large { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 20px; background: #f8fafc; border: 2px dashed #cbd5e1; border-radius: 12px; cursor: pointer; transition: all 0.2s ease; gap: 12px; }
+        .upload-label-large:hover { background: var(--c-primary-light); border-color: var(--c-primary); }
         .upload-icon { color: #94a3b8; }
         .upload-text { font-weight: 700; color: var(--c-text-main); font-size: 1.1rem; }
         .upload-hint { font-size: 0.9rem; color: var(--c-text-muted); }
-        .upload-btn-outline {
-          display: inline-flex; align-items: center; gap: 8px;
-          background: var(--c-surface); border: 1px dashed #cbd5e1;
-          color: var(--c-text-muted); padding: 8px 16px;
-          border-radius: var(--radius-md); cursor: pointer;
-          font-size: 0.9rem; font-weight: 600;
-        }
-        .image-preview {
-          position: relative; display: inline-block;
-          border-radius: var(--radius-md); overflow: hidden;
-          border: 1px solid var(--c-border); background: #f1f5f9;
-        }
+        .upload-btn-outline { display: inline-flex; align-items: center; gap: 8px; background: var(--c-surface); border: 1px dashed #cbd5e1; color: var(--c-text-muted); padding: 8px 16px; border-radius: 8px; cursor: pointer; font-size: 0.9rem; font-weight: 600; }
+        .image-preview { position: relative; display: inline-block; border-radius: 8px; overflow: hidden; border: 1px solid var(--c-border); background: #f1f5f9; }
         .image-preview img { display: block; max-width: 100%; height: auto; object-fit: contain; }
         .large-preview img { max-height: 200px; width: auto; }
-        .remove-img-btn {
-          position: absolute; top: 8px; right: 8px;
-          background: var(--c-danger); color: white; border: none;
-          border-radius: 50%; width: 28px; height: 28px;
-          cursor: pointer; display: flex; align-items: center;
-          justify-content: center;
-        }
+        .remove-img-btn { position: absolute; top: 8px; right: 8px; background: var(--c-danger); color: white; border: none; border-radius: 50%; width: 28px; height: 28px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+
         .correct-answer-selector { display: flex; gap: 16px; flex-wrap: wrap; }
-        .radio-label {
-          flex: 1; min-width: 120px; text-align: center;
-          padding: 14px 16px; border: 2px solid var(--c-border);
-          border-radius: var(--radius-lg); cursor: pointer;
-          font-weight: 700; color: var(--c-text-muted);
-          transition: all 0.2s ease; background: var(--c-surface);
-        }
+        .radio-label { flex: 1; min-width: 120px; text-align: center; padding: 14px 16px; border: 2px solid var(--c-border); border-radius: 12px; cursor: pointer; font-weight: 700; color: var(--c-text-muted); transition: all 0.2s ease; background: var(--c-surface); }
         .radio-label:hover { border-color: #cbd5e1; background: #f8fafc; }
-        .radio-label.selected {
-          border-color: var(--c-success);
-          background: var(--c-success-light);
-          color: #16a34a;
-        }
+        .radio-label.selected { border-color: var(--c-success); background: var(--c-success-light); color: #16a34a; }
         .hidden-radio, .hidden-input { display: none; }
-        .btn-primary, .btn-secondary {
-          display: inline-flex; align-items: center; justify-content: center;
-          gap: 8px; padding: 12px 24px; border-radius: var(--radius-lg);
-          font-family: 'Cairo', sans-serif; font-weight: 700;
-          font-size: 1rem; cursor: pointer; border: none;
-          transition: all 0.2s ease;
-        }
-        .btn-primary {
-          background: var(--c-primary); color: white;
-          box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
-        }
-        .btn-primary:hover:not(:disabled) {
-          background: var(--c-primary-hover); transform: translateY(-2px);
-        }
-        .btn-primary:disabled {
-          background: #94a3b8; cursor: not-allowed; opacity: 0.7;
-        }
-        .btn-secondary {
-          background: var(--c-surface); color: var(--c-text-body);
-          border: 1px solid var(--c-border);
-        }
+
+        .btn-primary, .btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 24px; border-radius: 12px; font-family: 'Cairo', sans-serif; font-weight: 700; font-size: 1rem; cursor: pointer; border: none; transition: all 0.2s ease; }
+        .btn-primary { background: var(--c-primary); color: white; box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3); }
+        .btn-primary:hover:not(:disabled) { background: var(--c-primary-hover); transform: translateY(-2px); }
+        .btn-primary:disabled { background: #94a3b8; cursor: not-allowed; opacity: 0.7; }
+        .btn-secondary { background: var(--c-surface); color: var(--c-text-body); border: 1px solid var(--c-border); }
         .btn-secondary:hover { background: var(--c-secondary); }
-        .btn-text {
-          background: none; border: none; color: var(--c-text-muted);
-          display: inline-flex; align-items: center; gap: 6px;
-          cursor: pointer; font-family: 'Cairo'; font-weight: 600;
-          font-size: 0.95rem; padding: 8px 12px; border-radius: var(--radius-md);
-        }
+        .btn-text { background: none; border: none; color: var(--c-text-muted); display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-family: 'Cairo'; font-weight: 600; font-size: 0.95rem; padding: 8px 12px; border-radius: 8px; }
         .btn-text:hover { color: var(--c-danger); background: var(--c-danger-light); }
-        .form-actions {
-          display: flex; padding: 24px 32px;
-          background: var(--c-surface); border-top: 1px solid var(--c-border);
-        }
-        .large-btn {
-          padding: 16px 32px; font-size: 1.1rem;
-          width: 100%; max-width: 300px; margin: 0 auto;
-        }
+
+        .form-actions { display: flex; padding: 24px 32px; background: var(--c-surface); border-top: 1px solid var(--c-border); }
+        .large-btn { padding: 16px 32px; font-size: 1.1rem; width: 100%; max-width: 300px; margin: 0 auto; }
+
         .table-responsive { width: 100%; overflow-x: auto; }
-        .modern-table {
-          width: 100%; border-collapse: separate;
-          border-spacing: 0; min-width: 800px; text-align: right;
-        }
-        .modern-table th {
-          background: #f8fafc; padding: 16px 24px;
-          color: var(--c-text-muted); font-weight: 700;
-          font-size: 0.9rem; border-bottom: 2px solid var(--c-border);
-          text-align: center;
-        }
-        .modern-table td {
-          padding: 16px 24px; border-bottom: 1px solid var(--c-secondary);
-          color: var(--c-text-body); vertical-align: middle;
-          font-size: 0.95rem; text-align: center;
-        }
+        .modern-table { width: 100%; border-collapse: separate; border-spacing: 0; min-width: 800px; text-align: right; }
+        .modern-table th { background: #f8fafc; padding: 16px 24px; color: var(--c-text-muted); font-weight: 700; font-size: 0.9rem; border-bottom: 2px solid var(--c-border); text-align: center; }
+        .modern-table td { padding: 16px 24px; border-bottom: 1px solid var(--c-secondary); color: var(--c-text-body); vertical-align: middle; font-size: 0.95rem; text-align: center; }
         .modern-table tbody tr:hover td { background: #f8fafc; }
         .inactive-row { opacity: 0.6; filter: grayscale(1); }
-        .q-text-cell {
-          max-width: 300px; white-space: nowrap; overflow: hidden;
-          text-overflow: ellipsis; font-weight: 600; color: var(--c-text-main);
-        }
+        .q-text-cell { max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--c-text-main); }
         .text-center { text-align: center !important; }
         .font-bold { font-weight: 700; }
-        .badge {
-          padding: 6px 12px; border-radius: 20px;
-          font-size: 0.85rem; font-weight: 700; display: inline-block;
-        }
+
+        .badge { padding: 6px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: 700; display: inline-block; }
         .bg-slate { background: var(--c-secondary); color: var(--c-text-body); }
-        .bg-light {
-          background: #f8fafc; border: 1px solid var(--c-border);
-          color: var(--c-text-muted);
-        }
-        .active-badge {
-          background: var(--c-success-light); color: #16a34a;
-          border: 1px solid #bbf7d0;
-        }
-        .inactive-badge {
-          background: var(--c-danger-light); color: #991b1b;
-          border: 1px solid #fecaca;
-        }
-        .correct-badge {
-          display: inline-flex; align-items: center; justify-content: center;
-          background: var(--c-success-light); color: #16a34a;
-          width: 32px; height: 32px; border-radius: 10px;
-          font-weight: 800; font-size: 1rem;
-        }
+        .bg-light { background: #f8fafc; border: 1px solid var(--c-border); color: var(--c-text-muted); }
+        .active-badge { background: var(--c-success-light); color: #16a34a; border: 1px solid #bbf7d0; }
+        .inactive-badge { background: var(--c-danger-light); color: #991b1b; border: 1px solid #fecaca; }
+        .correct-badge { display: inline-flex; align-items: center; justify-content: center; background: var(--c-success-light); color: #16a34a; width: 32px; height: 32px; border-radius: 10px; font-weight: 800; font-size: 1rem; }
+
+        /* ⭐ Classification badges */
+        .classification-badge { display: inline-block; padding: 3px 10px; border-radius: 8px; font-size: 0.72rem; font-weight: 700; }
+        .classification-reading { background: #e0e7ff; color: #4338ca; }
+        .classification-grammar { background: #fce7f3; color: #be185d; }
+        .classification-vocabulary { background: #d1fae5; color: #047857; }
+
         .media-badges { display: flex; gap: 8px; justify-content: center; }
-        .media-badge {
-          display: flex; align-items: center; justify-content: center;
-          width: 28px; height: 28px; border-radius: 8px;
-        }
+        .media-badge { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; }
         .media-badge.blue { background: var(--c-primary-light); color: var(--c-primary); }
         .media-badge.purple { background: #f3e8ff; color: var(--c-accent); }
         .action-buttons { display: flex; gap: 8px; justify-content: center; }
-        .btn-icon {
-          width: 36px; height: 36px; border-radius: 10px;
-          border: none; display: inline-flex; align-items: center;
-          justify-content: center; cursor: pointer; background: transparent;
-        }
+        .btn-icon { width: 36px; height: 36px; border-radius: 10px; border: none; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; background: transparent; }
         .btn-icon.edit { color: var(--c-primary); }
         .btn-icon.edit:hover { background: var(--c-primary-light); }
         .btn-icon.delete { color: var(--c-danger); }
         .btn-icon.delete:hover { background: var(--c-danger-light); }
-        .card-header-actions {
-          display: flex; align-items: center;
-          gap: 20px; flex-wrap: wrap;
-        }
-        .badge-count {
-          background: var(--c-primary-light); color: var(--c-primary);
-          padding: 6px 16px; border-radius: 20px;
-          font-size: 0.9rem; font-weight: 700;
-        }
+
+        .card-header-actions { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+        .badge-count { background: var(--c-primary-light); color: var(--c-primary); padding: 6px 16px; border-radius: 20px; font-size: 0.9rem; font-weight: 700; }
+
         .search-wrapper { position: relative; }
-        .search-icon {
-          position: absolute; right: 14px; top: 50%;
-          transform: translateY(-50%); color: #94a3b8;
-        }
-        .search-input {
-          padding: 10px 40px 10px 16px; border: 1px solid var(--c-border);
-          border-radius: 30px; font-family: 'Cairo';
-          font-size: 0.95rem; background: #f8fafc;
-          width: 260px;
-        }
-        .search-input:focus {
-          outline: none; border-color: var(--c-primary);
-          background: var(--c-surface);
-        }
-        .empty-state {
-          padding: 80px 20px; text-align: center;
-          color: var(--c-text-muted);
-        }
-        .empty-illustration {
-          display: inline-flex; align-items: center; justify-content: center;
-          width: 100px; height: 100px; border-radius: 50%;
-          background: var(--c-secondary); color: #cbd5e1; margin-bottom: 24px;
-        }
-        .empty-state h3 {
-          color: var(--c-text-main); margin: 0 0 12px 0;
-          font-size: 1.25rem; font-weight: 700;
-        }
-        .loading-spinner {
-          width: 40px; height: 40px;
-          border: 4px solid var(--c-secondary);
-          border-top-color: var(--c-primary);
-          border-radius: 50%; animation: spin 1s linear infinite;
-          margin: 0 auto 20px;
-        }
+        .search-icon { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); color: #94a3b8; }
+        .search-input { padding: 10px 40px 10px 16px; border: 1px solid var(--c-border); border-radius: 30px; font-family: 'Cairo'; font-size: 0.95rem; background: #f8fafc; width: 260px; }
+        .search-input:focus { outline: none; border-color: var(--c-primary); background: var(--c-surface); }
+
+        .empty-state { padding: 80px 20px; text-align: center; color: var(--c-text-muted); }
+        .empty-illustration { display: inline-flex; align-items: center; justify-content: center; width: 100px; height: 100px; border-radius: 50%; background: var(--c-secondary); color: #cbd5e1; margin-bottom: 24px; }
+        .empty-state h3 { color: var(--c-text-main); margin: 0 0 12px 0; font-size: 1.25rem; font-weight: 700; }
+        .loading-spinner { width: 40px; height: 40px; border: 4px solid var(--c-secondary); border-top-color: var(--c-primary); border-radius: 50%; animation: spin 1s linear infinite; margin: 0 auto 20px; }
         @keyframes spin { to { transform: rotate(360deg); } }
-        .error-banner {
-          background: var(--c-danger-light); border: 1px solid #fecaca;
-          color: #dc2626; padding: 16px 24px; border-radius: var(--radius-lg);
-          margin-bottom: 30px; display: flex; align-items: flex-start;
-          gap: 12px; font-weight: 600;
-        }
-        .modal-backdrop {
-          position: fixed; inset: 0; background: rgba(15, 23, 42, 0.4);
-          backdrop-filter: blur(4px); display: flex;
-          align-items: center; justify-content: center;
-          z-index: 9999; padding: 20px;
-        }
-        .modal-container {
-          background: var(--c-surface); border-radius: var(--radius-2xl);
-          width: 100%; max-width: 700px; max-height: 95vh;
-          display: flex; flex-direction: column;
-          box-shadow: var(--shadow-float); overflow: hidden;
-        }
+        .error-banner { background: var(--c-danger-light); border: 1px solid #fecaca; color: #dc2626; padding: 16px 24px; border-radius: 12px; margin-bottom: 30px; display: flex; align-items: flex-start; gap: 12px; font-weight: 600; }
+
+        .modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.4); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; z-index: 9999; padding: 20px; }
+        .modal-container { background: var(--c-surface); border-radius: 24px; width: 100%; max-width: 700px; max-height: 95vh; display: flex; flex-direction: column; box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.05); overflow: hidden; }
         .bulk-modal { max-width: 1200px; }
-        .modal-header {
-          display: flex; justify-content: space-between;
-          align-items: center; padding: 24px 32px;
-          border-bottom: 1px solid var(--c-border); background: #fafafa;
-        }
-        .modal-header h3 {
-          display: flex; align-items: center; gap: 10px;
-          margin: 0; font-size: 1.25rem; font-weight: 700;
-          color: var(--c-text-main);
-        }
-        .btn-close {
-          background: var(--c-secondary); border: none;
-          width: 36px; height: 36px; border-radius: 50%;
-          display: flex; align-items: center; justify-content: center;
-          cursor: pointer; color: var(--c-text-muted);
-        }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; padding: 24px 32px; border-bottom: 1px solid var(--c-border); background: #fafafa; }
+        .modal-header h3 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 1.25rem; font-weight: 700; color: var(--c-text-main); }
+        .btn-close { background: var(--c-secondary); border: none; width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--c-text-muted); }
         .btn-close:hover { background: var(--c-danger-light); color: var(--c-danger); }
         .modal-body { padding: 20px; overflow-y: auto; flex: 1; }
+
         .bulk-preview-table.english-content td.question-text-cell,
-        .bulk-preview-table.english-content td.options-cell {
-          text-align: left !important;
-          direction: ltr !important;
-        }
-        .bulk-preview-table.english-content td.options-cell > div {
-          text-align: left !important;
-          direction: ltr !important;
-        }
-        @media (max-width: 1024px) {
-          .form-grid { grid-template-columns: 1fr; }
-        }
+        .bulk-preview-table.english-content td.options-cell { text-align: left !important; direction: ltr !important; }
+        .bulk-preview-table.english-content td.options-cell > div { text-align: left !important; direction: ltr !important; }
+
+        @media (max-width: 1024px) { .form-grid { grid-template-columns: 1fr; } }
         @media (max-width: 768px) {
           .teacher-main { padding: 20px 16px; }
-          .page-header {
-            flex-direction: column; align-items: flex-start; gap: 20px;
-          }
-          .header-actions {
-            width: 100%; display: grid;
-            grid-template-columns: repeat(3, 1fr); gap: 10px;
-          }
-          .header-actions button {
-            width: 100%; justify-content: center;
-            font-size: 0.85rem; padding: 10px;
-          }
-          .card-header {
-            flex-direction: column; align-items: flex-start;
-            gap: 16px; padding: 20px;
-          }
-          .card-header-actions {
-            width: 100%; flex-direction: column;
-            align-items: stretch; gap: 12px;
-          }
+          .page-header { flex-direction: column; align-items: flex-start; gap: 20px; }
+          .header-actions { width: 100%; display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+          .header-actions button { width: 100%; justify-content: center; font-size: 0.85rem; padding: 10px; }
+          .card-header { flex-direction: column; align-items: flex-start; gap: 16px; padding: 20px; }
+          .card-header-actions { width: 100%; flex-direction: column; align-items: stretch; gap: 12px; }
           .search-input { width: 100%; }
           .options-grid { grid-template-columns: 1fr; }
           .correct-answer-selector { flex-direction: column; gap: 10px; }
