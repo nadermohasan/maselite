@@ -511,7 +511,7 @@ export default function Login() {
                     <option value="" disabled>— اختر المدرسة / المركز —</option>
                     <option value="مدرسة بيارق الخاصة">مدرسة بيارق الخاصة</option>
                     <option value="مركز النخبة التعليمي">مركز النخبة التعليمي</option>
-                    <option value="مركز ماكس للتعليم والتدريب">مركز ماكس للتعليم والتدريب</option>
+                    <option value="مركز الصخرة تل الهوا">مركز الصخرة تل الهوا</option>
                   </select>
                 </div>
 
