@@ -1,817 +1,760 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import Footer from "./Footer";
+
+const triggerHaptic = async (style = "Light") => {
+  try {
+    const cap = window?.Capacitor;
+    if (!cap?.isNativePlatform?.()) return;
+    const haptics = cap?.Plugins?.Haptics;
+    if (haptics?.impact) await haptics.impact({ style });
+  } catch {}
+};
+
+const ORDINALS = [
+  "الأول", "الثاني", "الثالث", "الرابع", "الخامس",
+  "السادس", "السابع", "الثامن", "التاسع", "العاشر",
+];
+const OPTION_LETTERS = ["a", "b", "c", "d"];
+const OPTION_LABELS = ["A", "B", "C", "D"];
+const isEnglish = (text) => typeof text === "string" && /[a-zA-Z]/.test(text);
+
+function Icon({ name, size = 20, strokeWidth = 2 }) {
+  const common = {
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth,
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    "aria-hidden": true,
+  };
+
+  const paths = {
+    back: <><path d="m15 18-6-6 6-6" /><path d="M9 12h11" /></>,
+    grid: <><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" /></>,
+    check: <path d="m5 12 4 4L19 6" />,
+    close: <><path d="m18 6-12 12" /><path d="m6 6 12 12" /></>,
+    minus: <path d="M5 12h14" />,
+    chevron: <path d="m6 9 6 6 6-6" />,
+    home: <><path d="m3 10 9-7 9 7" /><path d="M5 9v11h14V9" /><path d="M9 20v-6h6v6" /></>,
+    expand: <><path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M16 3h3a2 2 0 0 1 2 2v3" /><path d="M21 16v3a2 2 0 0 1-2 2h-3" /><path d="M3 16v3a2 2 0 0 0 2 2h3" /></>,
+    collapse: <><path d="M8 3v5H3" /><path d="M16 3v5h5" /><path d="M3 16h5v5" /><path d="M21 16h-5v5" /></>,
+    book: <><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21z" /><path d="M4 5.5v13A2.5 2.5 0 0 1 6.5 16H20" /></>,
+  };
+
+  return <svg {...common}>{paths[name] || null}</svg>;
+}
 
 export default function QuizResult() {
   const location = useLocation();
   const navigate = useNavigate();
   const state = location.state;
 
+  const [filter, setFilter] = useState("all");
+  const [expandedIds, setExpandedIds] = useState({});
+  const [mapOpen, setMapOpen] = useState(false);
+  const rowRefs = useRef({});
+  const sheetRef = useRef(null);
+
+  const questions = state?.questions ?? [];
+  const selectedAnswers = state?.selectedAnswers ?? {};
+
+  const enrichedQuestions = useMemo(() => {
+    return questions.map((q, idx) => {
+      const rawAns = selectedAnswers?.[q.id];
+      const isUnanswered = rawAns === undefined || rawAns === null;
+      const userAnswerIndex = isUnanswered ? undefined : parseInt(rawAns, 10);
+      const correctAnswerIndex = parseInt(q.correct_option, 10);
+      const isCorrect = !isUnanswered && userAnswerIndex === correctAnswerIndex;
+      const degree = Number(q.degree ?? 1);
+      const status = isCorrect ? "correct" : isUnanswered ? "unanswered" : "wrong";
+      const classification = q.classification || (q.passage_id ? "Reading" : "");
+
+      return {
+        q, idx, userAnswerIndex, correctAnswerIndex, isUnanswered,
+        isCorrect, degree, status, classification,
+      };
+    });
+  }, [questions, selectedAnswers]);
+
+  const counts = useMemo(() => {
+    const result = { correct: 0, wrong: 0, unanswered: 0, total: enrichedQuestions.length };
+    enrichedQuestions.forEach((item) => {
+      result[item.status] += 1;
+    });
+    return result;
+  }, [enrichedQuestions]);
+
+  const filteredQuestions = useMemo(() => {
+    if (filter === "all") return enrichedQuestions;
+    return enrichedQuestions.filter((item) => item.status === filter);
+  }, [enrichedQuestions, filter]);
+
+  const allFilteredExpanded =
+    filteredQuestions.length > 0 &&
+    filteredQuestions.every((item) => Boolean(expandedIds[item.q.id]));
+
   useEffect(() => {
-    if (!state) {
-      navigate("/dashboard", { replace: true });
-    }
+    if (!state) navigate("/dashboard", { replace: true });
   }, [state, navigate]);
+
+  useEffect(() => {
+    document.title = state?.subjectName
+      ? `${state.subjectName} — النتيجة`
+      : "نتيجة الاختبار";
+  }, [state?.subjectName]);
+
+  useEffect(() => {
+    const initial = {};
+    enrichedQuestions.forEach((item) => {
+      if (!item.isCorrect) initial[item.q.id] = true;
+    });
+    setExpandedIds(initial);
+  }, [enrichedQuestions]);
+
+  useEffect(() => {
+    let listener;
+    let active = true;
+
+    const attach = async () => {
+      try {
+        const cap = window?.Capacitor;
+        const appPlugin = cap?.Plugins?.App;
+        if (!cap?.isNativePlatform?.() || !appPlugin?.addListener) return;
+        const nextListener = await appPlugin.addListener("backButton", () => {
+          if (mapOpen) setMapOpen(false);
+          else navigate("/dashboard", { replace: true });
+        });
+        if (active) listener = nextListener;
+        else nextListener?.remove?.();
+      } catch {}
+    };
+
+    attach();
+    return () => {
+      active = false;
+      listener?.remove?.();
+    };
+  }, [mapOpen, navigate]);
+
+  useEffect(() => {
+    if (!mapOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setMapOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mapOpen]);
+
+  const handleExit = useCallback(async () => {
+    await triggerHaptic("Medium");
+    navigate("/dashboard", { replace: true });
+  }, [navigate]);
+
+  const toggleExpand = useCallback(async (qId) => {
+    setExpandedIds((prev) => ({ ...prev, [qId]: !prev[qId] }));
+    await triggerHaptic("Light");
+  }, []);
+
+  const handleFilterChange = async (nextFilter) => {
+    setFilter(nextFilter);
+    await triggerHaptic("Light");
+  };
+
+  const toggleExpandAll = async () => {
+    await triggerHaptic("Light");
+    if (allFilteredExpanded) {
+      setExpandedIds((prev) => {
+        const next = { ...prev };
+        filteredQuestions.forEach((item) => delete next[item.q.id]);
+        return next;
+      });
+    } else {
+      setExpandedIds((prev) => {
+        const next = { ...prev };
+        filteredQuestions.forEach((item) => { next[item.q.id] = true; });
+        return next;
+      });
+    }
+  };
+
+  const jumpToQuestion = useCallback(async (qId) => {
+    setMapOpen(false);
+    setFilter("all");
+    setExpandedIds((prev) => ({ ...prev, [qId]: true }));
+    await triggerHaptic("Light");
+    window.setTimeout(() => {
+      rowRefs.current[qId]?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 180);
+  }, []);
+
+  const getOrdinal = (index) => ORDINALS[index] || `${index + 1}`;
+
+  const renderOptionContent = (q, optionIndex) => {
+    if (optionIndex === undefined || Number.isNaN(optionIndex)) return null;
+    const letter = OPTION_LETTERS[optionIndex];
+    const badge = OPTION_LABELS[optionIndex] || `${optionIndex + 1}`;
+    const imageUrl = letter ? q[`image_option_${letter}`] : null;
+
+    if (imageUrl) {
+      return (
+        <div className="qr-option-media">
+          <span className="qr-option-key">{badge}</span>
+          <img src={imageUrl} alt={`Option ${badge}`} loading="lazy" />
+        </div>
+      );
+    }
+
+    const optionText = q.options?.[optionIndex] ?? "";
+    return (
+      <div className={`qr-option-row ${isEnglish(optionText) ? "is-ltr" : "is-rtl"}`}>
+        <span className="qr-option-key">{badge}</span>
+        <span className="qr-option-text">{optionText}</span>
+      </div>
+    );
+  };
 
   if (!state) return null;
 
   const {
-    score,
-    totalPossible,
-    questions,
-    selectedAnswers,
-    studentName,
+    score = 0,
+    totalPossible = 0,
+    studentName = "طالب",
+    subjectName,
+    testTitle,
+    autoSubmitted = false,
   } = state;
 
-  // حساب الإحصائيات
-  const correctCount = questions.filter((q) => {
-    const userAns = selectedAnswers[q.id];
-    return userAns !== undefined && parseInt(userAns) === parseInt(q.correct_option);
-  }).length;
-  const wrongCount = questions.length - correctCount;
+  const title = testTitle || subjectName || "نتيجة الاختبار";
 
-  const isEnglish = (text) => /[a-zA-Z]/.test(text);
-
-  const getQuestionOrdinal = (index) => {
-    const ordinals = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس", "السابع", "الثامن", "التاسع", "العاشر"];
-    return ordinals[index] || (index + 1);
-  };
-
-  const renderOptionContent = (q, optionIndex) => {
-    const englishLetter = ['a', 'b', 'c', 'd'][optionIndex];
-    const imageKey = `image_option_${englishLetter}`;
-    const imageUrl = q[imageKey];
-
-    if (imageUrl) {
-      return (
-        <img
-          src={imageUrl}
-          alt={`الخيار ${optionIndex + 1}`}
-          className="option-img"
-        />
-      );
-    }
-    const optionText = q.options[optionIndex];
-    return (
-      <span className={isEnglish(optionText) ? 'english-answer-text' : 'arabic-answer-text'}>
-        {optionText}
-      </span>
-    );
-  };
+  const filters = [
+    { id: "all", label: "كل الأسئلة", count: counts.total },
+    { id: "wrong", label: "إجابات خاطئة", count: counts.wrong },
+    ...(counts.unanswered > 0
+      ? [{ id: "unanswered", label: "لم تتم الإجابة", count: counts.unanswered }]
+      : []),
+    { id: "correct", label: "إجابات صحيحة", count: counts.correct },
+  ];
 
   return (
-    <div className="result-page">
-
-      <div className="bg-grid"></div>
-      <div className="bg-blob blob-1"></div>
-      <div className="bg-blob blob-2"></div>
-
-      <div className="main-container">
-
-        {/* ============================
-            الشعار + العنوان
-        ============================ */}
-        <div className="brand-header">
-          <img
-            src="https://i.imgur.com/U5iofms.png"
-            alt="النخبة"
-            className="brand-logo"
-          />
-          <div className="brand-divider"></div>
-          <h1 className="page-title">نتيجــــــة الاختبار</h1>
-
-        </div>
-
-        {/* ============================
-            البطاقة الرئيسية
-        ============================ */}
-        <div className="hero-card">
-          {/* الاسم */}
-          <div className="student-section">
-            <span className="student-label">الطالــب / ــة</span>
-            <h2 className="student-name">{studentName}</h2>
-          </div>
-
-          {/* الفاصل */}
-          <div className="hero-divider"></div>
-
-          {/* الدرجة */}
-          <div className="score-section">
-            <span className="score-label">الدرجة النهائية</span>
-            <div className="score-display">
-              <span className="score-value">{score}</span>
-              <span className="score-slash">/</span>
-              <span className="score-max">{totalPossible}</span>
-            </div>
-          </div>
-
-          {/* الإحصائيات */}
-          <div className="stats-row">
-            <div className="stat-item">
-              <div className="stat-dot correct"></div>
-              <div className="stat-info">
-                <span className="stat-value">{correctCount}</span>
-                <span className="stat-label">صحيحة</span>
-              </div>
-            </div>
-
-            <div className="stats-divider"></div>
-
-            <div className="stat-item">
-              <div className="stat-dot wrong"></div>
-              <div className="stat-info">
-                <span className="stat-value">{wrongCount}</span>
-                <span className="stat-label">خاطئة</span>
-              </div>
-            </div>
-
-            <div className="stats-divider"></div>
-
-            <div className="stat-item">
-              <div className="stat-dot total"></div>
-              <div className="stat-info">
-                <span className="stat-value">{questions.length}</span>
-                <span className="stat-label">الإجمالي</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* ============================
-            قسم المراجعة
-        ============================ */}
-        <div className="review-section">
-
-          <div className="section-header">
-            <div className="section-header-line"></div>
-            <h3 className="section-title">مراجعة الإجابات</h3>
-            <div className="section-header-line"></div>
-          </div>
-
-          <div className="questions-list">
-            {questions.map((q, idx) => {
-              const userAnswerIndex = selectedAnswers[q.id];
-              const isCorrect = userAnswerIndex !== undefined && parseInt(userAnswerIndex) === parseInt(q.correct_option);
-              const correctAnswerIndex = parseInt(q.correct_option);
-              const degree = q.degree || 1;
-              const isUnanswered = userAnswerIndex === undefined;
-
-              const status = isCorrect ? 'correct' : isUnanswered ? 'unanswered' : 'wrong';
-
-              return (
-                <div key={q.id} className={`question-item ${status}`}>
-
-                  {/* رأس السؤال */}
-                  <div className="q-header">
-                    <div className="q-header-right">
-                      <span className={`q-status-badge ${status}`}>
-                        {isCorrect ? '✓' : isUnanswered ? '?' : '✕'}
-                      </span>
-                      <span className="q-title">
-                        السؤال {getQuestionOrdinal(idx)}
-                      </span>
-                    </div>
-                    <span className={`q-degree ${isCorrect ? 'pass' : 'fail'}`}>
-                      {isCorrect ? `+${degree}` : `-${degree}`}
-                    </span>
-                  </div>
-
-                  {/* نص السؤال أو صورته */}
-                  <div className="q-body">
-                    {q.image_url ? (
-                      <div className="q-image-wrapper">
-                        <img src={q.image_url} alt="السؤال" className="q-image" />
-                      </div>
-                    ) : (
-                      <p className={`q-text ${isEnglish(q.question_text) ? 'english-question-text' : 'arabic-question-text'}`}>
-                        {q.question_text}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* الإجابات */}
-                  <div className="answers-list">
-
-                    {/* إجابة الطالب */}
-                    <div className={`answer-row ${isCorrect ? 'correct' : isUnanswered ? 'unanswered' : 'wrong'}`}>
-                      <div className="answer-marker">
-                        <span className="marker-icon">
-                          {isCorrect ? '✓' : isUnanswered ? '—' : '✕'}
-                        </span>
-                      </div>
-                      <div className="answer-body">
-                        <span className="answer-heading">
-                          {isUnanswered ? 'لم تُجب على هذا السؤال' : 'إجابتك'}
-                        </span>
-                        {!isUnanswered && (
-                          <div className="answer-value">
-                            {renderOptionContent(q, userAnswerIndex)}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* الإجابة الصحيحة */}
-                    {!isCorrect && (
-                      <div className="answer-row correct-hint">
-                        <div className="answer-marker">
-                          <span className="marker-icon correct-icon">✓</span>
-                        </div>
-                        <div className="answer-body">
-                          <span className="answer-heading correct-heading">الإجابة الصحيحة</span>
-                          <div className="answer-value">
-                            {renderOptionContent(q, correctAnswerIndex)}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* زر العودة */}
-        <button className="back-btn" onClick={() => navigate("/dashboard")}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" width="18" height="18">
-            <line x1="19" y1="12" x2="5" y2="12"></line>
-            <polyline points="12 19 5 12 12 5"></polyline>
-          </svg>
-          <span>تسجيل الخروج</span>
+    <div className="qr-app" dir="rtl">
+      <header className="qr-topbar">
+        <button className="qr-icon-button" type="button" onClick={handleExit} aria-label="العودة">
+          <Icon name="back" />
         </button>
 
-        <Footer />
-      </div>
+        <div className="qr-topbar-title">
+          <span className="qr-topbar-kicker">نتيجة الاختبار</span>
+          <strong>{title}</strong>
+        </div>
+
+        <button
+          className="qr-map-button"
+          type="button"
+          onClick={() => { setMapOpen(true); triggerHaptic("Light"); }}
+          aria-label="فتح خريطة الأسئلة"
+        >
+          <Icon name="grid" size={19} />
+        </button>
+      </header>
+
+      <main className="qr-content">
+        {autoSubmitted && (
+          <div className="qr-auto-banner" role="status">
+            <span className="qr-banner-icon"><Icon name="check" size={17} /></span>
+            <span>تم تسليم الاختبار تلقائيًا وحفظ إجاباتك.</span>
+          </div>
+        )}
+
+        <section className="qr-result-card" aria-label="ملخص النتيجة">
+          <div className="qr-result-card-top">
+            <div className="qr-brand">
+              <img src="https://i.imgur.com/U5iofms.png" alt="شعار المنصة" />
+              <span>{subjectName || "منصة الاختبارات"}</span>
+            </div>
+            <span className="qr-result-tag">اكتمل الاختبار</span>
+          </div>
+
+          <div className="qr-student-block">
+            <span className="qr-muted-label">أحسنت،</span>
+            <h1>{studentName}</h1>
+            <p>{title}</p>
+          </div>
+
+          <div className="qr-score-panel">
+            <div className="qr-score-copy">
+              <span>درجتك النهائية</span>
+              <strong>نتيجة الاختبار</strong>
+            </div>
+            <div className="qr-score-number" aria-label={`${score} من ${totalPossible}`}>
+              <strong>{score}</strong>
+              <span>/</span>
+              <span>{totalPossible}</span>
+            </div>
+          </div>
+
+          <div className="qr-breakdown">
+            <div className="qr-breakdown-heading">
+              <strong>تفاصيل الإجابات</strong>
+              <span>{counts.total} سؤال</span>
+            </div>
+            <div className="qr-segment-track" aria-label="التوزيع حسب حالة الإجابة">
+              {counts.correct > 0 && <span className="qr-segment qr-segment-correct" style={{ flex: counts.correct }} />}
+              {counts.wrong > 0 && <span className="qr-segment qr-segment-wrong" style={{ flex: counts.wrong }} />}
+              {counts.unanswered > 0 && <span className="qr-segment qr-segment-unanswered" style={{ flex: counts.unanswered }} />}
+            </div>
+            <div className="qr-stats-grid">
+              <div className="qr-stat">
+                <span className="qr-stat-icon qr-stat-icon-correct"><Icon name="check" size={17} /></span>
+                <div><strong>{counts.correct}</strong><span>صحيحة</span></div>
+              </div>
+              <div className="qr-stat">
+                <span className="qr-stat-icon qr-stat-icon-wrong"><Icon name="close" size={17} /></span>
+                <div><strong>{counts.wrong}</strong><span>خاطئة</span></div>
+              </div>
+              <div className="qr-stat">
+                <span className="qr-stat-icon qr-stat-icon-unanswered"><Icon name="minus" size={17} /></span>
+                <div><strong>{counts.unanswered}</strong><span>متروكة</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="qr-review-section">
+          <div className="qr-section-heading">
+            <div>
+              <span className="qr-section-overline">مراجعة الاختبار</span>
+              <h2>راجع إجاباتك</h2>
+            </div>
+            <button className="qr-expand-button" type="button" onClick={toggleExpandAll}>
+              <Icon name={allFilteredExpanded ? "collapse" : "expand"} size={17} />
+              <span>{allFilteredExpanded ? "طي الكل" : "توسيع الكل"}</span>
+            </button>
+          </div>
+
+          <div className="qr-filter-scroller" role="tablist" aria-label="تصفية الأسئلة">
+            {filters.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={filter === item.id}
+                className={`qr-filter-chip ${filter === item.id ? "active" : ""}`}
+                onClick={() => handleFilterChange(item.id)}
+              >
+                {item.label}
+                <span>{item.count}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="qr-question-list" aria-label="قائمة الأسئلة">
+            {filteredQuestions.length === 0 ? (
+              <div className="qr-empty-state">
+                <span className="qr-empty-icon"><Icon name="book" size={25} /></span>
+                <strong>لا توجد أسئلة هنا</strong>
+                <p>لا توجد أسئلة ضمن هذا التصنيف.</p>
+              </div>
+            ) : (
+              filteredQuestions.map((item) => {
+                const {
+                  q, idx, userAnswerIndex, correctAnswerIndex,
+                  isUnanswered, isCorrect, degree, status, classification,
+                } = item;
+                const isOpen = Boolean(expandedIds[q.id]);
+
+                return (
+                  <article
+                    key={q.id}
+                    ref={(el) => { rowRefs.current[q.id] = el; }}
+                    className={`qr-question-item ${isOpen ? "is-open" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      className="qr-question-trigger"
+                      onClick={() => toggleExpand(q.id)}
+                      aria-expanded={isOpen}
+                    >
+                      <span className={`qr-status-mark ${status}`}>
+                        {status === "correct" && <Icon name="check" size={17} strokeWidth={2.8} />}
+                        {status === "wrong" && <Icon name="close" size={17} strokeWidth={2.8} />}
+                        {status === "unanswered" && <Icon name="minus" size={17} strokeWidth={2.8} />}
+                      </span>
+
+                      <span className="qr-question-main">
+                        <span className="qr-question-title">
+                          <strong>السؤال {getOrdinal(idx)}</strong>
+                          {classification && <span className="qr-classification">{classification}</span>}
+                        </span>
+                        <span className={`qr-question-preview ${isEnglish(q.question_text) ? "is-ltr" : "is-rtl"}`}>
+                          {q.image_url ? "سؤال يحتوي على صورة" : q.question_text}
+                        </span>
+                      </span>
+
+                      <span className="qr-question-trailing">
+                        <span className={`qr-points ${isCorrect ? "earned" : "not-earned"}`}>
+                          {isCorrect ? `+${degree}` : `0 / ${degree}`}
+                        </span>
+                        <span className={`qr-chevron ${isOpen ? "rotated" : ""}`}>
+                          <Icon name="chevron" size={19} />
+                        </span>
+                      </span>
+                    </button>
+
+                    {isOpen && (
+                      <div className="qr-question-details">
+                        {q.image_url ? (
+                          <div className="qr-question-image">
+                            <img src={q.image_url} alt={`السؤال ${idx + 1}`} loading="lazy" />
+                          </div>
+                        ) : (
+                          <p className={`qr-question-full ${isEnglish(q.question_text) ? "is-ltr" : "is-rtl"}`}>
+                            {q.question_text}
+                          </p>
+                        )}
+
+                        <div className="qr-answer-list">
+                          {!isCorrect && !isUnanswered && (
+                            <div className="qr-answer-card wrong">
+                              <div className="qr-answer-heading">
+                                <span className="qr-answer-icon"><Icon name="close" size={15} /></span>
+                                <span>إجابتك</span>
+                              </div>
+                              <div className="qr-answer-content">
+                                {renderOptionContent(q, userAnswerIndex)}
+                              </div>
+                            </div>
+                          )}
+
+                          {!Number.isNaN(correctAnswerIndex) && (
+                            <div className="qr-answer-card correct">
+                              <div className="qr-answer-heading">
+                                <span className="qr-answer-icon"><Icon name="check" size={15} /></span>
+                                <span>{isCorrect ? "إجابتك الصحيحة" : "الإجابة الصحيحة"}</span>
+                              </div>
+                              <div className="qr-answer-content">
+                                {renderOptionContent(q, correctAnswerIndex)}
+                              </div>
+                            </div>
+                          )}
+
+                          {isUnanswered && (
+                            <div className="qr-unanswered-note">
+                              <Icon name="minus" size={16} />
+                              لم يتم اختيار إجابة لهذا السؤال.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                );
+              })
+            )}
+          </div>
+        </section>
+      </main>
+
+      <footer className="qr-bottom-bar">
+        <button
+          className="qr-bottom-secondary"
+          type="button"
+          onClick={() => { setMapOpen(true); triggerHaptic("Light"); }}
+        >
+          <Icon name="grid" size={19} />
+          <span>خريطة الأسئلة</span>
+        </button>
+        <button className="qr-bottom-primary" type="button" onClick={handleExit}>
+          <Icon name="home" size={19} />
+          <span>العودة للرئيسية</span>
+        </button>
+      </footer>
+
+      {mapOpen && (
+        <div className="qr-sheet-backdrop" onClick={() => setMapOpen(false)}>
+          <section
+            className="qr-question-sheet"
+            ref={sheetRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="qr-sheet-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="qr-sheet-handle" />
+            <div className="qr-sheet-header">
+              <div>
+                <span className="qr-section-overline">التنقل السريع</span>
+                <h3 id="qr-sheet-title">خريطة الأسئلة</h3>
+                <p>اختر رقم السؤال للانتقال إليه مباشرة.</p>
+              </div>
+              <button className="qr-sheet-close" type="button" onClick={() => setMapOpen(false)} aria-label="إغلاق">
+                <Icon name="close" size={19} />
+              </button>
+            </div>
+
+            <div className="qr-sheet-legend">
+              <span><i className="correct" /> صحيحة <strong>{counts.correct}</strong></span>
+              <span><i className="wrong" /> خاطئة <strong>{counts.wrong}</strong></span>
+              <span><i className="unanswered" /> متروكة <strong>{counts.unanswered}</strong></span>
+            </div>
+
+            <div className="qr-question-matrix">
+              {enrichedQuestions.map((item) => (
+                <button
+                  key={item.q.id}
+                  type="button"
+                  className={`qr-matrix-cell ${item.status}`}
+                  onClick={() => jumpToQuestion(item.q.id)}
+                  aria-label={`الانتقال إلى السؤال ${item.idx + 1}`}
+                >
+                  {item.idx + 1}
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
 
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
 
-        * { box-sizing: border-box; }
+        *, *::before, *::after { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        html, body { margin: 0; min-height: 100%; background: #f5f6fa; overscroll-behavior-y: none; }
+        body { font-family: 'Cairo', system-ui, sans-serif; }
+        button { font: inherit; }
 
-        .result-page {
-          min-height: 100vh;
-          background: #f4f6fb;
-          direction: rtl;
-          font-family: 'Cairo', sans-serif !important;
-          padding: 24px 16px 40px;
-          position: relative;
-          overflow-x: hidden;
-        }
-
-        .result-page *,
-        .result-page h1,
-        .result-page h2,
-        .result-page h3,
-        .result-page p,
-        .result-page span,
-        .result-page div,
-        .result-page button {
-          font-family: 'Cairo', sans-serif !important;
-        }
-
-        /* شبكة خفيفة في الخلفية */
-        .bg-grid {
-          position: fixed;
-          inset: 0;
-          background-image:
-            linear-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
-          background-size: 40px 40px;
-          pointer-events: none;
-          z-index: 0;
-          mask-image: radial-gradient(ellipse at top, black 20%, transparent 70%);
-          -webkit-mask-image: radial-gradient(ellipse at top, black 20%, transparent 70%);
-        }
-
-        /* دوائر ضبابية */
-        .bg-blob {
-          position: fixed;
-          border-radius: 50%;
-          filter: blur(90px);
-          pointer-events: none;
-          z-index: 0;
-          opacity: 0.5;
-        }
-        .blob-1 {
-          width: 400px; height: 400px;
-          top: -150px; right: -120px;
-          background: radial-gradient(circle, #bfdbfe, transparent 70%);
-        }
-        .blob-2 {
-          width: 340px; height: 340px;
-          bottom: -120px; left: -100px;
-          background: radial-gradient(circle, #c7d2fe, transparent 70%);
-        }
-
-        .main-container {
-          max-width: 560px;
-          margin: 0 auto;
-          position: relative;
-          z-index: 2;
-        }
-
-        /* ============================
-            الشعار والعنوان
-        ============================ */
-        .brand-header {
-          text-align: center;
-              margin-top: 56px;
-          margin-bottom: 28px;
-        }
-        .brand-logo {
-          width: 120px;
-          height: auto;
-          filter: drop-shadow(0 6px 14px rgba(30, 64, 175, 0.12));
-        }
-        .brand-divider {
-          width: 40px;
-          height: 2px;
-          background: linear-gradient(90deg, transparent, #cbd5e1, transparent);
-          margin: 16px auto 14px;
-        }
-        .page-title {
-          font-size: 1.6rem;
-          font-weight: 900;
-          color: #0f172a;
-          margin: 0 0 6px;
-          letter-spacing: -0.5px;
-          text-align: center;
-        }
-        .page-subtitle {
-          font-size: 0.88rem;
-          color: #64748b;
-          margin: 0;
-          font-weight: 500;
-          letter-spacing: 0.2px;
-          text-align: center;
-        }
-
-        /* ============================
-            البطاقة الرئيسية
-        ============================ */
-        .hero-card {
-          background: #ffffff;
-          border-radius: 24px;
-          padding: 28px 24px 24px;
-          box-shadow:
-            0 1px 2px rgba(15, 23, 42, 0.04),
-            0 12px 40px -8px rgba(15, 23, 42, 0.08);
-          border: 1px solid #e8eef6;
-          margin-bottom: 28px;
-          position: relative;
-          overflow: hidden;
-          animation: slideIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
-        }
-
-        @keyframes slideIn {
-          from { opacity: 0; transform: translateY(20px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-
-        /* قسم الطالب */
-        .student-section {
-          margin-bottom: 22px;
-          text-align: center;
-        }
-        .student-label {
-          display: block;
-          font-size: 0.72rem;
-          font-weight: 700;
-          color: #94a3b8;
-          letter-spacing: 1.5px;
-          text-transform: uppercase;
-          margin-bottom: 6px;
-        }
-        .student-name {
-          font-size: 1.4rem;
-          font-weight: 900;
-          color: #0f172a;
-          margin: 0;
-          letter-spacing: -0.3px;
-          line-height: 1.3;
-          text-align: center;
-        }
-
-        /* الفاصل */
-        .hero-divider {
-          height: 1px;
-          background: linear-gradient(90deg, transparent, #e2e8f0 20%, #e2e8f0 80%, transparent);
-          margin: 0 -4px 22px;
-        }
-
-        /* الدرجة */
-        .score-section {
-          text-align: center;
-          margin-bottom: 24px;
-        }
-        .score-label {
-          display: block;
-          font-size: 0.72rem;
-          font-weight: 700;
-          color: #94a3b8;
-          letter-spacing: 1.5px;
-          text-transform: uppercase;
-          margin-bottom: 10px;
-        }
-        .score-display {
-          display: inline-flex;
-          align-items: baseline;
-          gap: 8px;
-          line-height: 1;
-          direction: ltr;
-        }
-        .score-value {
-          font-size: 3.2rem;
-          font-weight: 900;
-          color: #1e40af;
-          letter-spacing: -2px;
-        }
-        .score-slash {
-          font-size: 2rem;
-          color: #cbd5e1;
-          font-weight: 300;
-        }
-        .score-max {
-          font-size: 1.6rem;
-          font-weight: 700;
-          color: #64748b;
-        }
-
-        /* الإحصائيات */
-        .stats-row {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          padding: 16px 12px;
-          background: #f8fafc;
-          border-radius: 14px;
-          border: 1px solid #eef2f7;
-        }
-        .stat-item {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          flex: 1;
-          justify-content: center;
-        }
-        .stat-dot {
-          width: 8px;
-          height: 8px;
-          border-radius: 50%;
-          flex-shrink: 0;
-        }
-        .stat-dot.correct { background: #10b981; box-shadow: 0 0 0 3px #d1fae5; }
-        .stat-dot.wrong { background: #ef4444; box-shadow: 0 0 0 3px #fee2e2; }
-        .stat-dot.total { background: #3b82f6; box-shadow: 0 0 0 3px #dbeafe; }
-
-        .stat-info {
+        .qr-app {
+          --qr-primary: #3157c8;
+          --qr-primary-dark: #2445aa;
+          --qr-primary-soft: #edf1ff;
+          --qr-ink: #171b2b;
+          --qr-muted: #777f91;
+          --qr-line: #e9ebf1;
+          --qr-surface: #fff;
+          --qr-bg: #f5f6fa;
+          --qr-green: #16845b;
+          --qr-green-soft: #eaf6f0;
+          --qr-red: #c94b50;
+          --qr-red-soft: #fff0f0;
+          --qr-amber: #a96c16;
+          --qr-amber-soft: #fff5e4;
+          min-height: 100dvh;
           display: flex;
           flex-direction: column;
-          align-items: flex-start;
-        }
-        .stat-value {
-          font-size: 1.15rem;
-          font-weight: 900;
-          color: #0f172a;
-          line-height: 1;
-        }
-        .stat-label {
-          font-size: 0.68rem;
-          font-weight: 700;
-          color: #94a3b8;
-          margin-top: 3px;
-          letter-spacing: 0.3px;
-        }
-        .stats-divider {
-          width: 1px;
-          height: 26px;
-          background: #e2e8f0;
+          color: var(--qr-ink);
+          background: var(--qr-bg);
+          padding-bottom: calc(82px + env(safe-area-inset-bottom));
+          font-family: 'Cairo', system-ui, sans-serif;
         }
 
-        /* ============================
-            قسم المراجعة
-        ============================ */
-        .review-section {
-          animation: slideIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both;
+        .qr-topbar {
+          position: sticky; top: 0; z-index: 20;
+          min-height: 66px;
+          display: grid; grid-template-columns: 42px minmax(0, 1fr) 42px;
+          align-items: center; gap: 12px;
+          padding: calc(8px + env(safe-area-inset-top)) 18px 8px;
+          background: rgba(255,255,255,.92);
+          border-bottom: 1px solid rgba(24,31,54,.06);
+          backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
         }
+        .qr-icon-button, .qr-map-button {
+          width: 42px; height: 42px; border: 0; border-radius: 15px;
+          display: grid; place-items: center; cursor: pointer;
+          color: #30384d; background: #f3f5fa;
+          transition: transform .18s ease, background .18s ease;
+        }
+        .qr-icon-button:active, .qr-map-button:active { transform: scale(.93); background: #e9edf7; }
+        .qr-topbar-title { min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+        .qr-topbar-kicker { color: var(--qr-muted); font-size: 11px; font-weight: 700; }
+        .qr-topbar-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 800; }
+        .qr-map-button { color: var(--qr-primary); background: var(--qr-primary-soft); }
 
-        .section-header {
-          display: flex;
-          align-items: center;
-          gap: 14px;
-          margin-bottom: 20px;
+        .qr-content { width: 100%; max-width: 760px; margin: 0 auto; padding: 20px 16px 30px; flex: 1; }
+        .qr-auto-banner {
+          display: flex; align-items: center; gap: 10px; margin-bottom: 14px;
+          padding: 12px 14px; border-radius: 16px; color: #245b48;
+          background: #eaf6f0; font-size: 13px; font-weight: 700;
         }
-        .section-header-line {
-          flex: 1;
-          height: 1px;
-          background: linear-gradient(90deg, transparent, #cbd5e1);
-        }
-        .section-header-line:last-child {
-          background: linear-gradient(90deg, #cbd5e1, transparent);
-        }
-        .section-title {
-          font-size: 0.95rem;
-          font-weight: 900;
-          color: #0f172a;
-          margin: 0;
-          letter-spacing: 0.2px;
-          white-space: nowrap;
-        }
+        .qr-banner-icon { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 50%; background: #d4eddf; flex: 0 0 auto; }
 
-        .questions-list {
-          display: flex;
-          flex-direction: column;
+        .qr-result-card {
+          position: relative; overflow: hidden; padding: 20px;
+          border: 1px solid rgba(34,47,86,.06); border-radius: 26px;
+          background: var(--qr-surface); box-shadow: 0 8px 30px rgba(31,42,76,.045);
         }
+        .qr-result-card::before {
+          content: ""; position: absolute; inset: 0 0 auto; height: 4px;
+          background: linear-gradient(90deg, #3157c8 0%, #6b83df 55%, #a7b6f0 100%);
+        }
+        .qr-result-card-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+        .qr-brand { display: flex; align-items: center; gap: 8px; color: #737b8d; font-size: 12px; font-weight: 800; }
+        .qr-brand img { width: 27px; height: 27px; object-fit: contain; }
+        .qr-result-tag { padding: 6px 10px; border-radius: 999px; color: var(--qr-green); background: var(--qr-green-soft); font-size: 10px; font-weight: 800; white-space: nowrap; }
+        .qr-student-block { margin: 23px 0 19px; text-align: center; }
+        .qr-muted-label { color: var(--qr-muted); font-size: 12px; font-weight: 700; }
+        .qr-student-block h1 { margin: 2px 0 0; font-size: clamp(23px, 6vw, 29px); line-height: 1.4; font-weight: 900; letter-spacing: -.5px; }
+        .qr-student-block p { margin: 2px 0 0; color: var(--qr-muted); font-size: 12px; font-weight: 600; }
 
-        /* بطاقة سؤال */
-        .question-item {
-          background: #ffffff;
-          padding: 18px 18px 16px;
-          position: relative;
-          overflow: hidden;
-          transition: box-shadow 0.2s ease;
+        .qr-score-panel {
+          display: flex; align-items: center; justify-content: space-between; gap: 12px;
+          padding: 17px 18px; border-radius: 20px;
+          background: linear-gradient(125deg, #f0f3ff 0%, #f7f8ff 100%);
+          border: 1px solid #e8ecff;
         }
-        .question-item:hover {
-          box-shadow:
-            0 1px 2px rgba(15, 23, 42, 0.04),
-            0 8px 24px -6px rgba(15, 23, 42, 0.08);
-        }
+        .qr-score-copy { display: flex; flex-direction: column; gap: 3px; }
+        .qr-score-copy span { color: #56617c; font-size: 12px; font-weight: 800; }
+        .qr-score-copy strong { color: #8992aa; font-size: 10px; font-weight: 600; }
+        .qr-score-number { display: flex; align-items: baseline; gap: 7px; direction: ltr; font-family: 'Plus Jakarta Sans', sans-serif; font-variant-numeric: tabular-nums; }
+        .qr-score-number strong { color: var(--qr-primary); font-size: 36px; line-height: 1; font-weight: 800; letter-spacing: -1.8px; }
+        .qr-score-number span:nth-child(2) { color: #aab2c6; font-size: 21px; }
+        .qr-score-number span:last-child { color: #69748e; font-size: 20px; font-weight: 700; }
 
-        .question-item::before {
-          content: '';
-          position: absolute;
-          top: 0;
-          right: 0;
-          width: 3px;
-          height: 100%;
-        }
- 
+        .qr-breakdown { margin-top: 20px; }
+        .qr-breakdown-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 11px; }
+        .qr-breakdown-heading strong { font-size: 13px; font-weight: 800; }
+        .qr-breakdown-heading span { color: var(--qr-muted); font-size: 11px; font-weight: 700; }
+        .qr-segment-track { display: flex; width: 100%; height: 9px; overflow: hidden; gap: 3px; border-radius: 99px; background: #eef0f5; }
+        .qr-segment { min-width: 4px; border-radius: 99px; transition: flex .35s ease; }
+        .qr-segment-correct { background: #36a879; }
+        .qr-segment-wrong { background: #dc686d; }
+        .qr-segment-unanswered { background: #e4ad51; }
+        .qr-stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 9px; margin-top: 15px; }
+        .qr-stat { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; padding: 10px 5px; border-radius: 15px; background: #f8f9fc; }
+        .qr-stat-icon { width: 29px; height: 29px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 10px; }
+        .qr-stat-icon-correct { color: var(--qr-green); background: var(--qr-green-soft); }
+        .qr-stat-icon-wrong { color: var(--qr-red); background: var(--qr-red-soft); }
+        .qr-stat-icon-unanswered { color: var(--qr-amber); background: var(--qr-amber-soft); }
+        .qr-stat div { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+        .qr-stat strong { font-family: 'Plus Jakarta Sans', sans-serif; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; }
+        .qr-stat div span { color: var(--qr-muted); font-size: 10px; font-weight: 700; white-space: nowrap; }
 
-        /* رأس السؤال */
-        .q-header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          margin-bottom: 14px;
-        }
-        .q-header-right {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-        }
-        .q-status-badge {
-          width: 26px;
-          height: 26px;
-          border-radius: 8px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 0.75rem;
-          font-weight: 900;
-          color: #ffffff;
-          flex-shrink: 0;
-        }
-        .q-status-badge.correct { background: #10b981; }
-        .q-status-badge.wrong { background: #ef4444; }
-        .q-status-badge.unanswered { background: #f59e0b; }
+        .qr-review-section { margin-top: 30px; }
+        .qr-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 15px; }
+        .qr-section-overline { color: var(--qr-primary); font-size: 10px; font-weight: 800; }
+        .qr-section-heading h2 { margin: 1px 0 0; font-size: 20px; line-height: 1.4; font-weight: 900; }
+        .qr-expand-button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; border: 0; border-radius: 12px; background: #eaf0ff; color: var(--qr-primary); font-size: 11px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+        .qr-expand-button:active { transform: scale(.96); }
 
-        .q-title {
-          font-size: 0.88rem;
-          font-weight: 800;
-          color: #0f172a;
-          letter-spacing: 0.2px;
-        }
-        .q-degree {
-          padding: 3px 11px;
-          border-radius: 50px;
-          font-size: 0.72rem;
-          font-weight: 900;
-          letter-spacing: 0.3px;
-          direction: ltr;
-        }
-        .q-degree.pass {
-          background: #ecfdf5;
-          color: #059669;
-          border: 1px solid #a7f3d0;
-        }
-        .q-degree.fail {
-          background: #fef2f2;
-          color: #dc2626;
-          border: 1px solid #fecaca;
-        }
+        .qr-filter-scroller { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 12px; scrollbar-width: none; }
+        .qr-filter-scroller::-webkit-scrollbar { display: none; }
+        .qr-filter-chip { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; padding: 8px 12px; border: 1px solid #e7e9f0; border-radius: 12px; color: #626b7e; background: #fff; font-size: 11px; font-weight: 800; cursor: pointer; transition: .18s ease; }
+        .qr-filter-chip span { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 7px; color: inherit; background: #f0f2f7; font-family: 'Plus Jakarta Sans', sans-serif; font-size: 10px; }
+        .qr-filter-chip.active { color: #fff; background: var(--qr-primary); border-color: var(--qr-primary); box-shadow: 0 4px 12px rgba(49,87,200,.18); }
+        .qr-filter-chip.active span { color: #fff; background: rgba(255,255,255,.18); }
 
-        /* جسم السؤال */
-        .q-body {
-          margin-bottom: 14px;
-        }
-        .q-image-wrapper {
-          text-align: center;
-          padding: 8px;
-          background: #f8fafc;
-          border-radius: 12px;
-          border: 1px solid #eef2f7;
-        }
-        .q-image {
-          max-width: 100%;
-          max-height: 240px;
-          border-radius: 8px;
-        }
-        .q-text {
-          font-size: 0.98rem;
-          font-weight: 700;
-          color: #1e293b;
-          line-height: 1.75;
-          margin: 0;
-        }
+        .qr-question-list { overflow: hidden; border: 1px solid #e9ebf1; border-radius: 21px; background: #fff; box-shadow: 0 7px 24px rgba(31,42,76,.035); }
+        .qr-question-item + .qr-question-item { border-top: 1px solid #eff0f4; }
+        .qr-question-item { scroll-margin-top: 90px; }
+        .qr-question-trigger { width: 100%; min-height: 76px; display: flex; align-items: center; gap: 11px; padding: 13px 14px; border: 0; color: inherit; background: transparent; text-align: right; cursor: pointer; }
+        .qr-question-trigger:active { background: #f8f9fc; }
+        .qr-status-mark { width: 33px; height: 33px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 12px; }
+        .qr-status-mark.correct { color: var(--qr-green); background: var(--qr-green-soft); }
+        .qr-status-mark.wrong { color: var(--qr-red); background: var(--qr-red-soft); }
+        .qr-status-mark.unanswered { color: var(--qr-amber); background: var(--qr-amber-soft); }
+        .qr-question-main { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 3px; }
+        .qr-question-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
+        .qr-question-title strong { font-size: 12px; font-weight: 900; white-space: nowrap; }
+        .qr-classification { max-width: 100px; overflow: hidden; text-overflow: ellipsis; padding: 2px 7px; border-radius: 6px; color: #70798c; background: #f1f3f7; font-size: 9px; font-weight: 700; white-space: nowrap; }
+        .qr-question-preview { display: block; overflow: hidden; color: #858c9b; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+        .qr-question-trailing { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+        .qr-points { padding: 4px 7px; border-radius: 8px; font-family: 'Plus Jakarta Sans', sans-serif; font-size: 10px; font-weight: 800; direction: ltr; white-space: nowrap; }
+        .qr-points.earned { color: var(--qr-green); background: var(--qr-green-soft); }
+        .qr-points.not-earned { color: #8b7180; background: #f6f1f3; }
+        .qr-chevron { display: grid; place-items: center; color: #a4aaba; transition: transform .22s ease; }
+        .qr-chevron.rotated { transform: rotate(180deg); }
 
-        /* ⭐ العربية: لليمين */
-        .arabic-question-text {
-          direction: rtl;
-          text-align: right;
-          unicode-bidi: embed;
-        }
+        .qr-question-details { padding: 2px 15px 17px 58px; animation: qr-reveal .22s ease both; }
+        @keyframes qr-reveal { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+        .qr-question-full { margin: 8px 0 13px; color: #272d3d; font-size: 14px; font-weight: 700; line-height: 1.9; }
+        .qr-question-image { display: flex; justify-content: center; margin: 9px 0 13px; padding: 9px; border: 1px solid #eceef3; border-radius: 15px; background: #fafbfe; }
+        .qr-question-image img { display: block; max-width: 100%; max-height: 260px; object-fit: contain; border-radius: 9px; }
+        .qr-answer-list { display: flex; flex-direction: column; gap: 9px; }
+        .qr-answer-card { padding: 10px 12px; border: 1px solid; border-radius: 14px; }
+        .qr-answer-card.correct { border-color: #d4ecdf; background: #f3faf6; }
+        .qr-answer-card.wrong { border-color: #f2dada; background: #fff7f7; }
+        .qr-answer-heading { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; color: #566174; font-size: 10px; font-weight: 800; }
+        .qr-answer-card.correct .qr-answer-heading { color: var(--qr-green); }
+        .qr-answer-card.wrong .qr-answer-heading { color: var(--qr-red); }
+        .qr-answer-icon { display: grid; place-items: center; width: 21px; height: 21px; border-radius: 7px; color: currentColor; background: rgba(0,0,0,.045); }
+        .qr-answer-content { min-width: 0; }
+        .qr-option-row, .qr-option-media { display: flex; align-items: center; gap: 9px; min-width: 0; }
+        .qr-option-key { width: 24px; height: 24px; display: grid; place-items: center; flex: 0 0 auto; border: 1px solid #dce1e9; border-radius: 8px; color: #697286; background: #fff; font-family: 'Plus Jakarta Sans', sans-serif; font-size: 10px; font-weight: 800; }
+        .qr-answer-card.correct .qr-option-key { color: var(--qr-green); border-color: #c5e4d4; }
+        .qr-answer-card.wrong .qr-option-key { color: var(--qr-red); border-color: #efd0d0; }
+        .qr-option-text { min-width: 0; color: #303749; font-size: 12px; font-weight: 700; line-height: 1.6; overflow-wrap: anywhere; }
+        .qr-option-media img { max-width: 180px; max-height: 110px; object-fit: contain; border-radius: 9px; background: #fff; }
+        .qr-unanswered-note { display: flex; align-items: center; gap: 7px; padding: 10px 12px; border-radius: 12px; color: #94641e; background: #fff7e9; font-size: 11px; font-weight: 700; }
+        .is-ltr { direction: ltr; text-align: left; unicode-bidi: isolate; }
+        .is-rtl { direction: rtl; text-align: right; unicode-bidi: isolate; }
+        .qr-empty-state { display: flex; flex-direction: column; align-items: center; padding: 38px 18px; text-align: center; }
+        .qr-empty-icon { width: 52px; height: 52px; display: grid; place-items: center; margin-bottom: 10px; border-radius: 17px; color: var(--qr-primary); background: var(--qr-primary-soft); }
+        .qr-empty-state strong { font-size: 14px; font-weight: 900; }
+        .qr-empty-state p { margin: 3px 0 0; color: var(--qr-muted); font-size: 11px; }
 
-        /* ⭐ الإنجليزية: لليسار */
-        .english-question-text {
-          display: block;
-          direction: ltr;
-          text-align: left;
-          unicode-bidi: embed;
+        .qr-bottom-bar {
+          position: fixed; inset: auto 0 0; z-index: 25;
+          display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 1.35fr); gap: 10px;
+          padding: 11px 16px calc(11px + env(safe-area-inset-bottom));
+          border-top: 1px solid rgba(25,34,58,.07);
+          background: rgba(255,255,255,.94);
+          backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
         }
+        .qr-bottom-bar button { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: 15px; font-size: 12px; font-weight: 800; cursor: pointer; transition: transform .16s ease, filter .16s ease; }
+        .qr-bottom-bar button:active { transform: scale(.97); }
+        .qr-bottom-secondary { border: 1px solid #e7eaf1; color: #46516a; background: #fff; }
+        .qr-bottom-primary { border: 1px solid var(--qr-primary); color: #fff; background: var(--qr-primary); box-shadow: 0 5px 13px rgba(49,87,200,.2); }
 
-        /* الإجابات */
-        .answers-list {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-        }
+        .qr-sheet-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; padding-top: 30px; background: rgba(15,21,38,.48); backdrop-filter: blur(5px); animation: qr-fade .18s ease both; }
+        @keyframes qr-fade { from { opacity: 0; } to { opacity: 1; } }
+        .qr-question-sheet { width: 100%; max-width: 680px; max-height: min(82dvh, 760px); display: flex; flex-direction: column; padding: 10px 20px calc(22px + env(safe-area-inset-bottom)); border-radius: 27px 27px 0 0; background: #fff; box-shadow: 0 -10px 50px rgba(0,0,0,.12); animation: qr-sheet-up .24s cubic-bezier(.2,.8,.2,1) both; }
+        @keyframes qr-sheet-up { from { transform: translateY(35px); } to { transform: translateY(0); } }
+        .qr-sheet-handle { width: 38px; height: 4px; flex: 0 0 auto; margin: 0 auto 17px; border-radius: 99px; background: #d9dce5; }
+        .qr-sheet-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 15px; border-bottom: 1px solid #eef0f4; }
+        .qr-sheet-header h3 { margin: 1px 0 0; font-size: 20px; font-weight: 900; }
+        .qr-sheet-header p { margin: 2px 0 0; color: var(--qr-muted); font-size: 11px; font-weight: 600; }
+        .qr-sheet-close { width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 12px; color: #596176; background: #f2f4f8; cursor: pointer; }
+        .qr-sheet-legend { display: flex; flex-wrap: wrap; gap: 10px 16px; padding: 14px 0; }
+        .qr-sheet-legend span { display: inline-flex; align-items: center; gap: 6px; color: #697286; font-size: 10px; font-weight: 700; }
+        .qr-sheet-legend i { width: 8px; height: 8px; border-radius: 50%; }
+        .qr-sheet-legend i.correct { background: #36a879; }
+        .qr-sheet-legend i.wrong { background: #dc686d; }
+        .qr-sheet-legend i.unanswered { background: #e4ad51; }
+        .qr-sheet-legend strong { color: #303749; font-family: 'Plus Jakarta Sans', sans-serif; font-size: 11px; }
+        .qr-question-matrix { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 9px; overflow-y: auto; padding: 2px 1px 8px; overscroll-behavior: contain; }
+        .qr-matrix-cell { height: 44px; border: 1px solid; border-radius: 13px; font-family: 'Plus Jakarta Sans', sans-serif; font-size: 12px; font-weight: 800; cursor: pointer; transition: transform .15s ease; }
+        .qr-matrix-cell:active { transform: scale(.92); }
+        .qr-matrix-cell.correct { color: #16845b; border-color: #d0eadc; background: #eff8f3; }
+        .qr-matrix-cell.wrong { color: #c94b50; border-color: #f1d6d6; background: #fff4f4; }
+        .qr-matrix-cell.unanswered { color: #a96c16; border-color: #f2dfbd; background: #fff8ec; }
 
-        .answer-row {
-          display: flex;
-          align-items: flex-start;
-          gap: 10px;
-          padding: 12px 14px;
-          border-radius: 12px;
-          border: 1px solid #e8eef6;
-          background: #f8fafc;
+        @media (min-width: 700px) {
+          .qr-app { padding-bottom: 28px; }
+          .qr-content { padding: 28px 22px 40px; }
+          .qr-result-card { padding: 25px 28px; }
+          .qr-bottom-bar { position: static; width: min(100% - 44px, 716px); margin: 0 auto 24px; padding: 0; border: 0; background: transparent; backdrop-filter: none; }
+          .qr-bottom-bar button { min-height: 50px; }
+          .qr-question-details { padding-left: 61px; }
         }
-        .answer-row.correct {
-          background: #f0fdf4;
-          border-color: #bbf7d0;
+        @media (max-width: 380px) {
+          .qr-content { padding-inline: 12px; }
+          .qr-result-card { padding: 17px 14px; border-radius: 22px; }
+          .qr-stats-grid { gap: 5px; }
+          .qr-stat { gap: 5px; }
+          .qr-stat-icon { width: 26px; height: 26px; }
+          .qr-stat div span { font-size: 9px; }
+          .qr-question-trigger { gap: 8px; padding-inline: 10px; }
+          .qr-question-details { padding-inline: 12px; }
+          .qr-points { font-size: 9px; padding-inline: 5px; }
         }
-        .answer-row.wrong {
-          background: #fef2f2;
-          border-color: #fecaca;
-        }
-        .answer-row.unanswered {
-          background: #fffbeb;
-          border-color: #fde68a;
-        }
-        .answer-row.correct-hint {
-          background: #ecfdf5;
-          border-color: #a7f3d0;
-        }
-
-        .answer-marker {
-          flex-shrink: 0;
-          padding-top: 1px;
-        }
-        .marker-icon {
-          width: 20px;
-          height: 20px;
-          border-radius: 6px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 0.68rem;
-          font-weight: 900;
-          color: #ffffff;
-          background: #94a3b8;
-        }
-        .answer-row.correct .marker-icon { background: #10b981; }
-        .answer-row.wrong .marker-icon { background: #ef4444; }
-        .answer-row.unanswered .marker-icon { background: #f59e0b; }
-        .marker-icon.correct-icon { background: #10b981; }
-
-        .answer-body {
-          flex: 1;
-          display: flex;
-          flex-direction: column;
-          gap: 5px;
-          min-width: 0;
-          text-align: right;
-        }
-        .answer-heading {
-          font-size: 0.72rem;
-          font-weight: 800;
-          color: #64748b;
-          letter-spacing: 0.4px;
-          text-transform: uppercase;
-          text-align: right;
-        }
-        .answer-row.correct .answer-heading { color: #059669; }
-        .answer-row.wrong .answer-heading { color: #dc2626; }
-        .answer-row.unanswered .answer-heading { color: #d97706; }
-        .answer-heading.correct-heading { color: #059669; }
-
-        .answer-value {
-          font-size: 0.95rem;
-          font-weight: 700;
-          color: #1e293b;
-          line-height: 1.5;
-          word-break: break-word;
-        }
-        .answer-row.correct .answer-value { color: #065f46; }
-        .answer-row.wrong .answer-value { color: #991b1b; }
-        .answer-row.correct-hint .answer-value { color: #065f46; }
-
-        /* ⭐ العربية في الإجابات: لليمين */
-        .arabic-answer-text {
-          display: inline-block;
-          direction: rtl;
-          text-align: right;
-          unicode-bidi: embed;
-          width: 100%;
-        }
-
-        /* ⭐ الإنجليزية في الإجابات: لليسار */
-        .english-answer-text {
-          display: inline-block;
-          direction: ltr;
-          text-align: left;
-          unicode-bidi: embed;
-          width: 100%;
-        }
-
-        /* الصور داخل الإجابات */
-        .option-img {
-          max-width: 130px;
-          max-height: 90px;
-          border-radius: 8px;
-          border: 1px solid #e2e8f0;
-          padding: 2px;
-          background: #ffffff;
-          display: block;
-          margin-top: 4px;
-        }
-
-        /* ============================
-            زر العودة
-        ============================ */
-        .back-btn {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 8px;
-          width: 100%;
-          padding: 15px;
-          background: #0f172a;
-          color: #ffffff;
-          border: none;
-          border-radius: 14px;
-          font-size: 0.95rem;
-          font-weight: 800;
-          cursor: pointer;
-          transition: all 0.2s ease;
-          margin-top: 24px;
-          margin-bottom: 20px;
-          letter-spacing: 0.2px;
-        }
-        .back-btn:hover {
-          background: #1e293b;
-          transform: translateY(-1px);
-          box-shadow: 0 12px 24px -6px rgba(15, 23, 42, 0.25);
-        }
-        .back-btn:active { transform: translateY(0); }
-
-        /* ============================
-            Responsive
-        ============================ */
-        @media (max-width: 480px) {
-          .result-page { padding: 20px 12px 32px; }
-          .brand-logo { width: 100px; }
-          .page-title { font-size: 1.35rem; }
-          .page-subtitle { font-size: 0.82rem; }
-
-          .hero-card { padding: 24px 18px 20px; border-radius: 20px; }
-          .student-name { font-size: 1.2rem; }
-          .score-value { font-size: 2.6rem; letter-spacing: -1.5px; }
-          .score-slash { font-size: 1.6rem; }
-          .score-max { font-size: 1.3rem; }
-
-          .stats-row { padding: 14px 8px; }
-          .stat-value { font-size: 1rem; }
-          .stat-label { font-size: 0.62rem; }
-
-          .question-item { padding: 16px 14px 14px; }
-          .q-text { font-size: 0.92rem; }
-          .answer-row { padding: 11px 12px; }
-          .answer-value { font-size: 0.88rem; }
-          .option-img { max-width: 100px; }
-
-          .back-btn { padding: 14px; font-size: 0.9rem; }
+        @media (prefers-reduced-motion: reduce) {
+          *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
         }
       `}</style>
     </div>
