@@ -3,8 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { supabase } from "../supabaseClient";
 import { toast } from "react-hot-toast";
 import ConfirmDialog from "./ConfirmDialog";
-import { PrivacyScreen } from "../utils/privacyScreen";
-import { enableCopyProtection } from "../utils/copyProtection";
+
 
 const triggerHaptic = async (style = "Light") => {
   try {
