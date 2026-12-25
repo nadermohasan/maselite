@@ -1,26 +1,35 @@
-import { BrowserRouter, Routes, Route, Navigate, useNavigate } from "react-router-dom";
+import { HashRouter, Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
+import { Capacitor } from "@capacitor/core";
 import { Toaster } from 'react-hot-toast';
 import { supabase } from "./supabaseClient";
 import Login from "./pages/Login";
+import LoginMobile from "./pages/LoginMobile";
 import AdminDashboard from './pages/AdminDashboard';
+import AdminDashboardMobile from './pages/AdminDashboardMobile';
 import TeacherDashboard from './pages/TeacherDashboard';
 import QuizPage from './pages/QuizPage';
 import QuizResult from './pages/QuizResult';
+import NativeBridge from './components/NativeBridge';
+import AnimatedSplash from "./components/AnimatedSplash";
+
 
 // ============================================================
 // ⚙️ إعدادات التواصل
 // ============================================================
 const ADMIN_WHATSAPP = "972597780880";
 const ADMIN_PHONE_DISPLAY = "0597780880";
+const ADMIN_NAME = "أ. محمد أبو سليمان";
 
-/**
- * مكوّن إعادة التوجيه الذكي للطالب
- */
+// ============================================================
+// مكوّن إعادة التوجيه الذكي للطالب
+// ⭐ مُحدَّث: يستخدم test_activations بدل attempts (المحذوف)
+// ============================================================
 const StudentRedirect = () => {
   const navigate = useNavigate();
-  const [status, setStatus] = useState("checking");
+  const [status, setStatus] = useState("loading");
   const [studentName, setStudentName] = useState("");
+  const [studentInfo, setStudentInfo] = useState({ branch: "", school: "" });
 
   useEffect(() => {
     let isMounted = true;
@@ -35,12 +44,16 @@ const StudentRedirect = () => {
 
         const { data: profile } = await supabase
           .from('profiles')
-          .select('role, name')
+          .select('role, name, branch, school')
           .eq('id', user.id)
           .maybeSingle();
 
         if (isMounted && profile) {
           setStudentName(profile.name || "");
+          setStudentInfo({
+            branch: profile.branch || "",
+            school: profile.school || "",
+          });
         }
 
         if (profile?.role === 'admin') {
@@ -52,6 +65,7 @@ const StudentRedirect = () => {
           return;
         }
 
+        // ⭐ فحص وجود مادة إنجليزية
         const { data: subject } = await supabase
           .from('subjects')
           .select('id, name')
@@ -64,19 +78,29 @@ const StudentRedirect = () => {
           return;
         }
 
-        const { data: attempt } = await supabase
-          .from('attempts')
-          .select('id, status')
+        // ⭐ الإصلاح: نستخدم test_activations بدل attempts
+        const { data: activation, error: actErr } = await supabase
+          .from('test_activations')
+          .select('id, status, test_id, tests!inner(id, title, is_open)')
           .eq('student_id', user.id)
           .eq('status', 'active')
+          .order('created_at', { ascending: false })
+          .limit(1)
           .maybeSingle();
 
-        if (!attempt) {
+        if (actErr) {
+          console.error("Activation fetch error:", actErr);
+          if (isMounted) setStatus("error");
+          return;
+        }
+
+        if (!activation) {
           if (isMounted) setStatus("no_attempt");
           return;
         }
 
-        navigate(`/quiz/${subject.id}`, { replace: true });
+        // ⭐ نوجّه للاختبار (QuizPage يقرأ آخر تفعيل نشط)
+        navigate(`/quiz/${activation.test_id}`, { replace: true });
       } catch (err) {
         console.error("Redirect error:", err);
         if (isMounted) setStatus("error");
@@ -92,21 +116,41 @@ const StudentRedirect = () => {
   };
 
   // ============================================================
-  // ⭐ رابط واتساب — بدون رسالة جاهزة
+  // رقم واتساب مع رسالة جاهزة
   // ============================================================
   const buildWhatsAppLink = () => {
-    return `https://wa.me/${ADMIN_WHATSAPP}`;
+    const message = `السلام عليكم ${ADMIN_NAME}،
+أنا الطالب/ة: ${studentName || "غير معروف"}
+${studentInfo.branch ? `الفرع: ${studentInfo.branch}` : ""}
+${studentInfo.school ? `المركز: ${studentInfo.school}` : ""}
+
+أرغب في تفعيل محاولة اختبار اللغة الإنجليزية على حسابي، وشكراً لك.`;
+
+    return `https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(message)}`;
   };
 
   // ============================================================
-  // ⭐ شاشة التحقق — لا شيء يظهر
+  // شاشة التحميل
   // ============================================================
-  if (status === "checking") {
-    return null;
+  if (status === "loading") {
+    return (
+      <div className="status-page">
+        <div className="status-bg-blob blob-1"></div>
+        <div className="status-bg-blob blob-2"></div>
+        <div className="status-content">
+          <div className="loading-spinner-large">
+            <div className="spinner-ring"></div>
+            <div className="spinner-dot"></div>
+          </div>
+          <h2 className="loading-title">جاري التحقق من حالتك...</h2>
+        </div>
+        <StatusStyles />
+      </div>
+    );
   }
 
   // ============================================================
-  // شاشة "الاختبار غير متاح حالياً"
+  // شاشة "لا توجد محاولة نشطة"
   // ============================================================
   if (status === "no_attempt") {
     return (
@@ -116,8 +160,6 @@ const StudentRedirect = () => {
         <div className="status-bg-blob blob-3"></div>
 
         <div className="status-card fade-in-up">
-
-          {/* أيقونة الانتظار */}
           <div className="status-icon-wrapper waiting">
             <div className="status-icon-pulse"></div>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -126,23 +168,18 @@ const StudentRedirect = () => {
             </svg>
           </div>
 
-          {/* الترحيب */}
           {studentName && (
             <p className="status-greeting">
               مرحباً، <span className="student-name">{studentName}</span> 👋
             </p>
           )}
 
-          {/* العنوان — مُعدَّل */}
-          <h1 className="status-title">الاختبار غير متاح حالياً</h1>
-
-          {/* الرسالة */}
+          <h1 className="status-title">لم يتم تفعيل اختبارك بعد</h1>
           <p className="status-message">
             يتم فتح الاختبارات بالتنسيق مع أ. محمد أبو سليمان
             <br />
           </p>
 
-          {/* زر واتساب */}
           <a
             href={buildWhatsAppLink()}
             target="_blank"
@@ -155,7 +192,7 @@ const StudentRedirect = () => {
               </svg>
             </span>
             <span className="whatsapp-content">
-              <span className="whatsapp-title">تواصل مع المعلم</span>
+              <span className="whatsapp-title">تواصل عبر واتساب</span>
               <span className="whatsapp-sub">{ADMIN_PHONE_DISPLAY} · أ. محمد أبو سليمان</span>
             </span>
             <span className="whatsapp-arrow">
@@ -165,14 +202,12 @@ const StudentRedirect = () => {
             </span>
           </a>
 
-          {/* فاصل */}
           <div className="divider">
             <span className="divider-line"></span>
             <span className="divider-text">أو</span>
             <span className="divider-line"></span>
           </div>
 
-          {/* الخطوات */}
           <div className="steps-list">
             <div className="step-item">
               <span className="step-number">1</span>
@@ -180,7 +215,7 @@ const StudentRedirect = () => {
             </div>
             <div className="step-item">
               <span className="step-number">2</span>
-              <span className="step-text">تواصل مع الاستاذ لتفعيل الاختبار</span>
+              <span className="step-text">تواصل مع المعلم أو الأدمن</span>
             </div>
             <div className="step-item">
               <span className="step-number">3</span>
@@ -188,12 +223,8 @@ const StudentRedirect = () => {
             </div>
           </div>
 
-          {/* الأزرار الثانوية */}
           <div className="status-actions">
-            <button
-              className="btn-status secondary"
-              onClick={handleLogout}
-            >
+            <button className="btn-status secondary" onClick={handleLogout}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" width="18" height="18">
                 <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
                 <polyline points="16 17 21 12 16 7" />
@@ -228,7 +259,6 @@ const StudentRedirect = () => {
           </div>
 
           <h1 className="status-title">المادة غير متوفرة</h1>
-
           <p className="status-message">
             مادة اللغة الإنجليزية غير متوفرة على المنصة حالياً.
             <br />
@@ -236,7 +266,7 @@ const StudentRedirect = () => {
           </p>
 
           <a
-            href={buildWhatsAppLink()}
+            href={`https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent("السلام عليكم، مادة اللغة الإنجليزية غير متوفرة في حسابي على المنصة.")}`}
             target="_blank"
             rel="noopener noreferrer"
             className="whatsapp-btn compact"
@@ -281,7 +311,6 @@ const StudentRedirect = () => {
         </div>
 
         <h1 className="status-title">حدث خطأ غير متوقع</h1>
-
         <p className="status-message">
           لم نتمكن من تحميل بياناتك.
           <br />
@@ -289,7 +318,7 @@ const StudentRedirect = () => {
         </p>
 
         <a
-          href={buildWhatsAppLink()}
+          href={`https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent("السلام عليكم، واجهت مشكلة عند الدخول إلى المنصة.")}`}
           target="_blank"
           rel="noopener noreferrer"
           className="whatsapp-btn compact"
@@ -485,12 +514,7 @@ const StatusStyles = () => (
       position: absolute;
       top: 0; left: -100%;
       width: 100%; height: 100%;
-      background: linear-gradient(
-        90deg,
-        transparent,
-        rgba(255, 255, 255, 0.15),
-        transparent
-      );
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.15), transparent);
       animation: shine 3s ease-in-out infinite;
     }
 
@@ -547,7 +571,7 @@ const StatusStyles = () => (
     }
 
     .whatsapp-title {
-      font-size: 12px;
+      font-size: 1rem;
       font-weight: 800;
       color: #ffffff;
       line-height: 1.3;
@@ -677,6 +701,58 @@ const StatusStyles = () => (
       color: #1e293b;
     }
 
+    .status-content {
+      position: relative;
+      z-index: 2;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .loading-spinner-large {
+      position: relative;
+      width: 72px;
+      height: 72px;
+      margin-bottom: 8px;
+    }
+
+    .spinner-ring {
+      width: 100%;
+      height: 100%;
+      border: 5px solid #dbeafe;
+      border-top-color: #3b82f6;
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+
+    .spinner-dot {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #3b82f6;
+      box-shadow: 0 0 20px rgba(59, 130, 246, 0.6);
+      animation: dotPulse 1.4s ease-in-out infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes dotPulse {
+      0%, 100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+      50% { transform: translate(-50%, -50%) scale(0.7); opacity: 0.6; }
+    }
+
+    .loading-title {
+      font-size: 1.2rem;
+      font-weight: 800;
+      color: #0f172a;
+      margin: 0;
+    }
+
     @media (max-width: 480px) {
       .status-card { padding: 32px 22px 26px; border-radius: 24px; }
       .status-icon-wrapper { width: 72px; height: 72px; border-radius: 22px; }
@@ -693,9 +769,15 @@ const StatusStyles = () => (
   `}</style>
 );
 
+// ============================================================
+// ⭐ المكوّن الرئيسي
+// ============================================================
 export default function App() {
+  const [splashDone, setSplashDone] = useState(false);
+
   return (
     <>
+      {!splashDone && <AnimatedSplash onFinish={() => setSplashDone(true)} />}
       <Toaster
         position="top-center"
         reverseOrder={false}
@@ -704,18 +786,36 @@ export default function App() {
           style: { fontFamily: 'Cairo, sans-serif', direction: 'rtl', textAlign: 'right' },
         }}
       />
-      <BrowserRouter>
+      <HashRouter>
+        <NativeBridge />
         <Routes>
-          <Route path="/" element={<Login />} />
-          <Route path="/login" element={<Login />} />
+          <Route path="/" element={Capacitor.isNativePlatform() ? <LoginMobile /> : <Login />} />
+          <Route path="/login" element={Capacitor.isNativePlatform() ? <LoginMobile /> : <Login />} />
           <Route path="/dashboard" element={<StudentRedirect />} />
-          <Route path="/admin" element={<AdminDashboard />} />
-          <Route path="/teacher" element={<TeacherDashboard />} />
+
+          <Route
+            path="/admin"
+            element={
+              Capacitor.isNativePlatform()
+                ? <AdminDashboardMobile />
+                : <AdminDashboard />
+            }
+          />
+
+          <Route
+            path="/teacher"
+            element={
+              Capacitor.isNativePlatform()
+                ? <Navigate to="/login" replace />
+                : <TeacherDashboard />
+            }
+          />
+
           <Route path="/quiz/:subjectId" element={<QuizPage />} />
           <Route path="/result" element={<QuizResult />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-      </BrowserRouter>
+      </HashRouter>
     </>
   );
 }
