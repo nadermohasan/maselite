@@ -13,8 +13,6 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx";
 
-const ENGLISH_SUBJECT_KEYWORD = "إنجليزية";
-
 const SCHOOLS = [
   "مدرسة بيارق الخاصة",
   "مركز النخبة التعليمي",
@@ -25,7 +23,6 @@ export default function AdminDashboard() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
-  const [processingId, setProcessingId] = useState(null);
   const [activatingAll, setActivatingAll] = useState(false);
   const [adminProfile, setAdminProfile] = useState(null);
   const [stats, setStats] = useState({ totalStudents: 0, activeStudents: 0 });
@@ -671,9 +668,9 @@ export default function AdminDashboard() {
                             <button className="btn-attempt active" disabled>✔ مفعّل</button>
                           ) : (
                             <button className="btn-attempt" onClick={() => handleActivateStudent(user.id)}
-                              disabled={processingId === user.id || activatingAll || !activeTest}>
-                              {processingId === user.id ? (<><span className="spinner-small"></span>جاري...</>) : ("✚ تفعيل")}
-                            </button>
+  disabled={activatingAll || !activeTest}>
+  ✚ تفعيل
+</button>
                           )}
                         </td>
                       </tr>
@@ -955,13 +952,13 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      <ConfirmDialog
+            <ConfirmDialog
         isOpen={confirmDeleteTest.isOpen}
         title="تأكيد حذف الكشف"
         message={confirmDeleteTest.message}
         confirmText="نعم، احذف"
         cancelText="إلغاء"
-        onConfirm={confirmDeleteTest}
+        onConfirm={handleConfirmDeleteTest}
         onCancel={() => setConfirmDeleteTest({ isOpen: false, testId: null, message: "" })}
       />
 
