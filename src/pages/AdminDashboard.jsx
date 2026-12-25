@@ -16,7 +16,7 @@ import * as XLSX from "xlsx";
 const SCHOOLS = [
   "مدرسة بيارق الخاصة",
   "مركز النخبة التعليمي",
-  "مركز ماكس للتعليم والتدريب",
+  "مركز الصخرة تل الهوى",
 ];
 
 export default function AdminDashboard() {
