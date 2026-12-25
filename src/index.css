@@ -53,16 +53,20 @@ body {
   margin: 0;
 }
 
+/* ============================================================ */
+/* Root — scroll container */
+/* ============================================================ */
+
 #root {
-  width: 1126px;
+  width: 100%;
   max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
-  box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 h1,
@@ -106,4 +110,96 @@ code {
   line-height: 135%;
   padding: 4px 8px;
   background: var(--code-bg);
+}
+
+/* ============================================================ */
+/* ===== Native-Only Styles (بتشتغل بس على الموبايل) ===== */
+/* ============================================================ */
+
+/* 1) منع تحديد النص والـtap highlight */
+.native,
+.native * {
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 2) استثناء: الـinputs */
+.native input,
+.native textarea,
+.native select,
+.native [contenteditable="true"] {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  -ms-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+/* 3) استثناء إضافي: لو عايز تسمح بالنسخ في منطقة معينة */
+.native .allow-copy,
+.native .allow-copy * {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.native html {
+  overscroll-behavior: none;
+  height: 100%;
+}
+
+.native body {
+  overscroll-behavior: none;
+  height: 100%;
+  margin: 0;
+}
+
+/* 5) شيل الـscrollbar */
+#root::-webkit-scrollbar {
+  display: none;
+}
+#root {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+/* 6) Safe area */
+.native .safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.native .safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* 7) أرقام ثابتة العرض */
+.native .ma-stats-hero-value,
+.native .stat-number {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 8) Transitions بين التبويبات */
+.native .ma-tab {
+  animation: maTabFade 0.18s ease-out;
+}
+@keyframes maTabFade {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* 9) تحسين الـbuttons */
+.native button,
+.native .ma-sf-btn,
+.native .ma-action-btn {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* 10) منع سحب/تحديد الصور */
+.native img {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
 }

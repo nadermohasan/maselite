@@ -1,630 +1,832 @@
 import { useState, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import { toast } from 'react-hot-toast';
 import Footer from './Footer';
 
-export default function Auth() {
-  const [isLoginView, setIsLoginView] = useState(true);
-  const [isAdminVerify, setIsAdminVerify] = useState(false);
-  const [adminPassword, setAdminPassword] = useState('');
+const EMAIL_DOMAIN = 'maselite';
+const TEACHER_IMAGE = '/teacher.png';
 
-  const [loginId, setLoginId] = useState('');
-  const [signupId, setSignupId] = useState('');
+export default function Login() {
+  const [view, setView] = useState('student'); // 'student' | 'signup' | 'staff'
+  const [loading, setLoading] = useState(false);
+
+  // STUDENT DATA
+  const [studentId, setStudentId] = useState('');
   const [fullName, setFullName] = useState('');
   const [branch, setBranch] = useState('');
   const [phone, setPhone] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [school, setSchool] = useState(''); // ⭐ جديد
 
-const [partnerLabel, setPartnerLabel] = useState('');
-const [partnerName, setPartnerName] = useState('');
-const [partnerFont, setPartnerFont] = useState('GE SS Two');
+  // STAFF DATA (teacher + admin)
+  const [staffUsername, setStaffUsername] = useState('');
+  const [staffPassword, setStaffPassword] = useState('');
 
-useEffect(() => {
-  fetch('/partner.json')
-    .then(res => res.json())
-    .then(data => {
-      setPartnerLabel(data.label);
-      setPartnerName(data.name);
-    })
-    .catch(err => {
-      console.error('خطأ في تحميل النص:', err);
-      // قيم افتراضية في حالة فشل التحميل
-      setPartnerLabel('بالتعاون مع:');
-      setPartnerName('مركز ماكس');
-    });
-}, []);
+  // PARTNER
+  const [partnerLabel, setPartnerLabel] = useState('');
+  const [partnerName, setPartnerName] = useState('');
+
+  // SECRET ACCESS
+  const [secretClicks, setSecretClicks] = useState(0);
 
   const navigate = useNavigate();
-  const location = useLocation();
-  const from = location.state?.from || '/dashboard';
 
-  const checkRoleAndRedirect = async (userId) => {
-    const { data: profile, error: profileError } = await supabase
-      .from('profiles')
-      .select('role')
-      .eq('id', userId)
-      .maybeSingle();
-
-    if (profileError || !profile) {
-      toast.error('تعذر جلب بيانات الصلاحيات، راجع الإدارة');
-      setLoading(false);
-      return false;
-    }
-
-    if (profile.role === 'admin') {
-      navigate('/admin');
-    } else if (profile.role === 'teacher') {
-      navigate('/teacher');
-    } else {
-      navigate(from, { replace: true });
-    }
-    return true;
-  };
-
-  const ensureProfile = async (userId, nationalIdValue, fullNameValue, branchValue, phoneValue) => {
-    const { data: existing, error: fetchError } = await supabase
-      .from('profiles')
-      .select('id')
-      .eq('id', userId)
-      .maybeSingle();
-
-    if (fetchError) throw fetchError;
-
-    if (!existing) {
-      const { error: insertError } = await supabase
-        .from('profiles')
-        .insert([{
-          id: userId,
-          nationalID: nationalIdValue,
-          name: fullNameValue,
-          role: 'student',
-          branch: branchValue,
-          phone: phoneValue
-        }]);
-      if (insertError) throw insertError;
-    }
-    return true;
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    const currentId = isLoginView ? loginId : signupId;
-
-    if (!currentId.trim()) {
-      toast.error('رقم الهوية مطلوب');
-      return;
-    }
-
-    if (/\s/.test(currentId)) {
-      toast.error('رقم الهوية لا يجب أن يحتوي على مسافات');
-      return;
-    }
-
-    const idRegex = /^\d+$/;
-    if (!idRegex.test(currentId)) {
-      toast.error('يجب أن يتكون رقم الهوية من أرقام فقط');
-      return;
-    }
-
-    if (currentId.length !== 9) {
-      toast.error('رقم الهوية يجب أن يكون 9 أرقام');
-      return;
-    }
-
-    if (!isLoginView && !isAdminVerify) {
-      if (!fullName.trim()) {
-        toast.error('الرجاء إدخال الاسم الرباعي');
-        return;
-      }
-      if (!branch) {
-        toast.error('الرجاء اختيار الفرع الدراسي');
-        return;
-      }
-      if (!phone.trim()) {
-        toast.error('الرجاء إدخال رقم الجوال');
-        return;
-      }
-
-      const phoneRegex = /^(059|056)\d{7}$/;
-      if (!phoneRegex.test(phone.trim())) {
-        toast.error('يرجى إدخال رقم جوال صحيح');
-        return;
-      }
-    }
-
-    const email = `${currentId}@nokhba.local`;
-
-    if (isAdminVerify) {
-      if (!adminPassword.trim()) {
-        toast.error('الرجاء إدخال كود التأكيد');
-        return;
-      }
-      setLoading(true);
-      const { data: authData, error: signInError } = await supabase.auth.signInWithPassword({
-        email,
-        password: adminPassword,
+  useEffect(() => {
+    fetch('/partner.json')
+      .then((res) => res.json())
+      .then((data) => {
+        setPartnerLabel(data.label || '');
+        setPartnerName(data.name || '');
+      })
+      .catch(() => {
+        setPartnerLabel('بالتعاون مع:');
+        setPartnerName('');
       });
+  }, []);
 
-      if (signInError) {
-        toast.error('كود التأكيد غير صحيح');
-        setLoading(false);
-        return;
-      }
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
 
-      if (authData.user) {
-        navigate('/admin');
+    if (params.get('teacher') === '1' || params.get('staff') === '1') {
+      setView('staff');
+    }
+
+    const handleKeyDown = (e) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        resetForm();
+        setView('staff');
+        toast.success('🔓 تم فتح بوابة الدخول');
       }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  const handleLogoClick = () => {
+    const newCount = secretClicks + 1;
+    setSecretClicks(newCount);
+
+    if (newCount >= 5) {
+      setSecretClicks(0);
+      resetForm();
+      setView('staff');
+      toast.success('🔓 تم فتح بوابة الدخول');
+      return;
+    }
+
+    setTimeout(() => {
+      setSecretClicks(0);
+    }, 2000);
+  };
+
+  const resetForm = () => {
+    setStudentId('');
+    setFullName('');
+    setBranch('');
+    setPhone('');
+    setSchool('');
+    setStaffUsername('');
+    setStaffPassword('');
+  };
+
+  const goToStudentLogin = () => {
+    resetForm();
+    setView('student');
+  };
+
+  const goToSignup = () => {
+    setView('signup');
+  };
+
+  // ============================
+  // STUDENT LOGIN
+  // ============================
+  const handleStudentLogin = async (e) => {
+    e.preventDefault();
+    const id = studentId.trim();
+
+    if (!id) {
+      toast.error('الرجاء إدخال رقم الهوية');
+      return;
+    }
+
+    if (!/^\d+$/.test(id)) {
+      toast.error('رقم الهوية يجب أن يتكون من أرقام فقط');
+      return;
+    }
+
+    if (id.length !== 9) {
+      toast.error('رقم الهوية يجب أن يكون 9 أرقام');
       return;
     }
 
     setLoading(true);
 
-    if (isLoginView) {
+    try {
       const { data: profile } = await supabase
         .from('profiles')
-        .select('role')
-        .eq('nationalID', currentId)
+        .select('id, role')
+        .eq('nationalID', id)
         .maybeSingle();
 
-      if (profile && profile.role === 'admin') {
-        setIsAdminVerify(true);
+      if (!profile) {
+        setView('signup');
+        setLoading(false);
+        toast('رقم الهوية غير مسجل. أكمل بياناتك لإنشاء حساب', { icon: '📝' });
+        return;
+      }
+
+      if (profile.role !== 'student') {
+        toast.error('هذا الحساب غير مصرح له بالدخول كطالب');
         setLoading(false);
         return;
       }
 
-      const password = currentId;
-      let { data: authData, error: signInError } = await supabase.auth.signInWithPassword({
+      const email = `${id}@${EMAIL_DOMAIN}`;
+
+      const { data, error } = await supabase.auth.signInWithPassword({
         email,
-        password,
+        password: id,
       });
 
-      if (signInError) {
-        const { error: resetError } = await supabase.auth.resetPasswordForEmail(email);
-
-        if (!resetError) {
-          toast.error('هذا الحساب يحتاج تحديث. جاري تحويلك لإنشاء حساب...');
-          setIsLoginView(false);
-          setSignupId(currentId);
-          setLoading(false);
-          return;
-        }
-
-        toast.error('رقم الهوية غير مسجل. الرجاء إنشاء حساب جديد');
+      if (error || !data.user) {
+        toast.error('فشل تسجيل الدخول. تواصل مع الإدارة');
         setLoading(false);
         return;
       }
 
-      if (authData.user) {
-        try {
-          await ensureProfile(authData.user.id, currentId, '', '', '');
-          await checkRoleAndRedirect(authData.user.id);
-        } catch (err) {
-          toast.error('حدث خطأ. يرجى المحاولة مرة أخرى');
-          setLoading(false);
-        }
+      toast.success('تم تسجيل الدخول بنجاح');
+      navigate('/dashboard', { replace: true });
+    } catch (err) {
+      console.error(err);
+      toast.error('حدث خطأ غير متوقع');
+      setLoading(false);
+    }
+  };
+
+  // ============================
+  // STUDENT SIGNUP
+  // ============================
+  const handleStudentSignup = async (e) => {
+    e.preventDefault();
+    const id = studentId.trim();
+
+    if (!id) { toast.error('رقم الهوية مطلوب'); return; }
+    if (!/^\d{9}$/.test(id)) { toast.error('رقم الهوية يجب أن يكون 9 أرقام'); return; }
+    if (!fullName.trim() || fullName.trim().split(/\s+/).length < 4) {
+      toast.error('الرجاء إدخال الاسم الرباعي كاملاً');
+      return;
+    }
+    if (!branch) { toast.error('الرجاء اختيار الفرع الدراسي'); return; }
+    if (!school) { toast.error('الرجاء اختيار المدرسة / المركز التعليمي'); return; }
+    if (!phone.trim()) { toast.error('الرجاء إدخال رقم الجوال'); return; }
+    if (!/^(059|056)\d{7}$/.test(phone.trim())) {
+      toast.error('رقم الجوال غير صحيح (يجب أن يبدأ بـ 059 أو 056)');
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      const email = `${id}@${EMAIL_DOMAIN}`;
+
+      const { data: existingProfile } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('nationalID', id)
+        .maybeSingle();
+
+      if (existingProfile) {
+        toast.error('رقم الهوية مسجل مسبقاً. جرب تسجيل الدخول');
+        setView('student');
+        setLoading(false);
+        return;
       }
-    } else {
-      const password = currentId;
+
       const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
         email,
-        password,
+        password: id,
       });
 
       if (signUpError) {
-        if (signUpError.message?.includes('duplicate') || signUpError.message?.includes('already')) {
-          toast('هذا الرقم مسجل بالفعل. جاري تسجيل الدخول...');
-
-          const { data: loginData, error: loginError } = await supabase.auth.signInWithPassword({
-            email,
-            password,
-          });
-
-          if (loginError) {
-            toast.error('كلمة المرور غير متطابقة. تواصل مع الإدارة لتحديث الحساب');
-            setLoading(false);
-            return;
-          }
-
-          if (loginData.user) {
-            await checkRoleAndRedirect(loginData.user.id);
-            return;
-          }
+        if (
+          signUpError.message?.includes('already') ||
+          signUpError.message?.includes('duplicate')
+        ) {
+          toast.error('هذا الحساب موجود بالفعل. جرب تسجيل الدخول');
+          setView('student');
+          setLoading(false);
+          return;
         }
+        throw signUpError;
+      }
 
-        toast.error('يرجى التأكد من صحة البيانات');
+      if (!signUpData.user) {
+        throw new Error('فشل إنشاء الحساب - لم يتم إنشاء المستخدم');
+      }
+
+      const { error: profileError } = await supabase.from('profiles').insert([
+        {
+          id: signUpData.user.id,
+          nationalID: id,
+          name: fullName.trim(),
+          role: 'student',
+          branch: branch,
+          phone: phone.trim(),
+          school: school, // ⭐ جديد
+        },
+      ]);
+
+      if (profileError) {
+        await supabase.auth.signOut();
+        throw new Error('فشل حفظ البيانات الشخصية: ' + profileError.message);
+      }
+
+      toast.success('تم إنشاء حسابك بنجاح! جاري تحويلك...');
+      setTimeout(() => {
+        navigate('/dashboard', { replace: true });
+      }, 800);
+    } catch (err) {
+      console.error('Signup error:', err);
+      toast.error('فشل إنشاء الحساب: ' + (err.message || 'خطأ غير معروف'));
+      setLoading(false);
+    }
+  };
+
+  // ============================
+  // STAFF LOGIN (Teacher + Admin)
+  // ============================
+  const handleStaffLogin = async (e) => {
+    e.preventDefault();
+
+    const username = staffUsername.trim();
+    const password = staffPassword;
+
+    if (!username || !password) {
+      toast.error('الرجاء إدخال اسم المستخدم وكلمة المرور');
+      return;
+    }
+
+    setLoading(true);
+    const email = `${username}@${EMAIL_DOMAIN}`;
+
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+
+      if (error || !data.user) {
+        toast.error('اسم المستخدم أو كلمة المرور غير صحيحة');
         setLoading(false);
         return;
       }
 
-      if (signUpData.user) {
-        try {
-          await ensureProfile(signUpData.user.id, currentId, fullName, branch, phone);
-          await checkRoleAndRedirect(signUpData.user.id);
-        } catch (profileError) {
-          console.error('فشل إنشاء البروفايل:', profileError);
-          toast.error('تم إنشاء الحساب ولكن فشل حفظ الملف الشخصي');
-          await supabase.auth.signOut();
-          setLoading(false);
-        }
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('role, name')
+        .eq('id', data.user.id)
+        .maybeSingle();
+
+      if (profile?.role === 'teacher') {
+        toast.success(`مرحباً بك أ. ${profile.name || ''}`);
+        navigate('/teacher', { replace: true });
+      } else if (profile?.role === 'admin') {
+        toast.success(`مرحباً بك ${profile.name || ''}`);
+        navigate('/admin', { replace: true });
+      } else {
+        await supabase.auth.signOut();
+        toast.error('هذا الحساب غير مصرح له بالدخول');
+        setLoading(false);
       }
+    } catch (err) {
+      console.error(err);
+      toast.error('حدث خطأ غير متوقع');
+      setLoading(false);
     }
   };
 
   return (
-    <div className="auth-page-container">
-      {/* ----- الشعار فوق الكارد ----- */}
-      <div className="top-logo-container">
-        <div className="premium-logo-wrapper">
-          <img
-            src="https://i.imgur.com/ETr3K2d.png"
-            alt="النخبة"
-            className="premium-logo-img"
-          />
-        </div>
-      </div>
+    <div className="app-viewport">
+      <div className="login-container">
 
-<div className="partner-text" style={{ fontFamily: partnerFont }}>
-  <div className="partner-label">{partnerLabel}</div>
-  <div className="partner-name">{partnerName}</div>
-</div>
+        {/* ==========================================
+            HERO HEADER
+        ========================================== */}
+        <header className="hero-header">
 
-      <div className="auth-card">
-        <h1 className="auth-title">
-          {isAdminVerify ? 'تأكيد هوية الإدارة' : isLoginView ? 'تسجيل الدخول' : 'إنشاء حساب جديد'}
-        </h1>
+          <div className="bg-circle circle-front" />
+          <div className="hero-glow" />
 
-        <form onSubmit={handleSubmit} className="auth-form">
-          {isAdminVerify ? (
-            <div className="input-group">
-              <label>
-                <svg className="label-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-                </svg>
-                كلمة المرور
-              </label>
-              <div className="input-wrapper">
-                <input
-                  type="password"
-                  value={adminPassword}
-                  onChange={(e) => setAdminPassword(e.target.value)}
-                  placeholder="•••••••"
-                  required
-                  className="auth-input"
-                  style={{ direction: 'ltr', textAlign: 'right' }}
-                />
-              </div>
+          <div className="teacher-meta">
+            <h1 className="teacher-title">
+              أ. محمد أبو سليمان
+            </h1>
+
+            <div className="brush-underline">
+              <svg viewBox="0 0 100 10" fill="none" preserveAspectRatio="none">
+                <path d="M2 5C30 2 70 2 98 5C70 4 30 4 2 5Z" fill="#2575e6" />
+              </svg>
             </div>
-          ) : (
+
+            <span className="teacher-sub">
+              منصة الاختبارات الالكترونية
+            </span>
+          </div>
+
+
+
+          <div className="teacher-frame" onClick={handleLogoClick}>
+            <img
+              src={TEACHER_IMAGE}
+              alt="أ. محمد أبو سليمان"
+              className="teacher-img"
+              draggable={false}
+            />
+          </div>
+
+          <div className="hero-bottom-fade" />
+
+        </header>
+
+        {/* ==========================================
+            AUTH CARD
+        ========================================== */}
+        <main className="auth-card">
+
+          {/* STUDENT LOGIN */}
+          {view === 'student' && (
             <>
-              {!isLoginView && (
-                <>
-                  <div className="input-group">
-                    <label>
-                      <svg className="label-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-                        <circle cx="12" cy="7" r="4"></circle>
-                      </svg>
-                      الاسم الرباعي
-                    </label>
-                    <div className="input-wrapper">
-                      <input
-                        type="text"
-                        value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                        placeholder="مثال: نادر محمد حسن أبو سليمان"
-                        required
-                        className="auth-input"
-                      />
-                    </div>
+              <h2 className="card-heading">تسجيل الدخول</h2>
+
+              <form onSubmit={handleStudentLogin} className="auth-form">
+                <div className="form-group">
+                  <div className="label-wrapper">
+                    <svg className="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                      <circle cx="12" cy="7" r="4" />
+                    </svg>
+                    <span className="field-label">رقم الهوية</span>
                   </div>
 
-                  <div className="input-group">
-                    <label>
-                      <svg className="label-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M22 10v6M2 10l10-5 10 5-10 5z"></path>
-                        <path d="M6 12v5c0 2 2 3 6 3s6-1 6-3v-5"></path>
-                      </svg>
-                      الفرع الدراسي
-                    </label>
-                    <div className="input-wrapper">
-                      <select
-                        value={branch}
-                        onChange={(e) => setBranch(e.target.value)}
-                        required
-                        className="auth-input"
-                        style={{ cursor: 'pointer' }}
-                      >
-                        <option value="" disabled>اختر الفرع</option>
-                        <option value="العلمي">العلمي</option>
-                        <option value="الأدبي">الأدبي</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="input-group">
-                    <label>
-                      <svg className="label-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
-                        <line x1="12" y1="18" x2="12.01" y2="18"></line>
-                      </svg>
-                      رقم الجوال
-                    </label>
-                    <div className="input-wrapper">
-                      <input
-                        type="tel"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="059xxxxxxx :مثال"
-                        className="auth-input"
-                        required
-                      />
-                    </div>
-                  </div>
-                </>
-              )}
-
-              <div className="input-group">
-                <label>
-                  <svg className="label-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-                    <circle cx="12" cy="7" r="4"></circle>
-                  </svg>
-                  رقم الهوية
-                </label>
-                <div className="input-wrapper">
                   <input
                     type="text"
-                    value={isLoginView ? loginId : signupId}
-                    onChange={(e) => {
-                      const val = e.target.value.replace(/\s/g, '');
-                      isLoginView ? setLoginId(val) : setSignupId(val);
-                    }}
+                    value={studentId}
+                    onChange={(e) => setStudentId(e.target.value.replace(/\s/g, ''))}
                     placeholder="أدخل رقم الهوية"
+                    maxLength={9}
                     required
-                    className="auth-input"
+                    className="styled-input"
                     style={{ direction: 'ltr', textAlign: 'right' }}
                   />
                 </div>
+
+                <button type="submit" className="primary-btn" disabled={loading}>
+                  {loading ? 'جاري التحميل...' : 'دخول الاختبار'}
+                </button>
+              </form>
+
+              <div className="switch-prompt">
+                <span className="prompt-text">ليس لديك حساب؟</span>
+                <button type="button" onClick={goToSignup} className="prompt-link">
+                  إنشاء حساب جديد
+                </button>
               </div>
             </>
           )}
 
-          <button type="submit" className="submit-btn" disabled={loading}>
-            {loading ? 'جاري التحميل...' : isAdminVerify ? 'تأكيد الدخول' : isLoginView ? 'تسجيل الدخول' : 'إنشاء حساب'}
-          </button>
-        </form>
+          {/* SIGN UP */}
+          {view === 'signup' && (
+            <>
+              <div className="card-header-sub">
+                <h2 className="card-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" width="24" height="24">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                    <circle cx="8.5" cy="7" r="4" />
+                    <line x1="20" y1="8" x2="20" y2="14" />
+                    <line x1="23" y1="11" x2="17" y2="11" />
+                  </svg>
+                  إنشاء حساب جديد
+                </h2>
+                <p className="card-desc">
+                  أدخل بياناتك للبدء في الاختبارات الإلكترونية
+                </p>
+              </div>
 
-        <div className="toggle-view">
-          {isAdminVerify ? (
-            <p>ليس لديك صلاحيات مدير ؟<span onClick={() => { setIsAdminVerify(false); setAdminPassword(''); }}>تسجيل الدخول</span></p>
-          ) : isLoginView ? (
-            <p>ليس لديك حساب؟ <span onClick={() => setIsLoginView(false)}>إنشاء حساب جديد</span></p>
-          ) : (
-            <p>لديك حساب بالفعل؟ <span onClick={() => setIsLoginView(true)}>تسجيل الدخول</span></p>
+              <form onSubmit={handleStudentSignup} className="auth-form compact-form">
+
+                {/* رقم الهوية */}
+                <div className="form-group">
+                  <div className="label-wrapper">
+                    <svg className="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="3" y="4" width="18" height="16" rx="2" />
+                      <line x1="7" y1="9" x2="17" y2="9" />
+                      <line x1="7" y1="13" x2="17" y2="13" />
+                      <line x1="7" y1="17" x2="13" y2="17" />
+                    </svg>
+                    <span className="field-label">
+                      رقم الهوية <span className="required-star">*</span>
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    value={studentId}
+                    onChange={(e) => setStudentId(e.target.value.replace(/\s/g, ''))}
+                    placeholder="مثال: 123456789"
+                    maxLength={9}
+                    required
+                    className="styled-input"
+                    style={{ direction: 'ltr', textAlign: 'right' }}
+                  />
+                </div>
+
+                {/* الاسم الرباعي */}
+                <div className="form-group">
+                  <div className="label-wrapper">
+                    <svg className="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                      <circle cx="12" cy="7" r="4" />
+                    </svg>
+                    <span className="field-label">
+                      الاسم الرباعي <span className="required-star">*</span>
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="مثال: نادر محمد حسن أبو سليمان"
+                    required
+                    className="styled-input"
+                  />
+                </div>
+
+                {/* الفرع الدراسي */}
+                <div className="form-group">
+                  <div className="label-wrapper">
+                    <svg className="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                      <path d="M6 12v5c0 2 2 3 6 3s6-1 6-3v-5" />
+                    </svg>
+                    <span className="field-label">
+                      الفرع الدراسي <span className="required-star">*</span>
+                    </span>
+                  </div>
+                  <select
+                    value={branch}
+                    onChange={(e) => setBranch(e.target.value)}
+                    required
+                    className="styled-input select-box"
+                  >
+                    <option value="" disabled>— اختر الفرع —</option>
+                    <option value="العلمي">العلمي</option>
+                    <option value="الأدبي">الأدبي</option>
+                  </select>
+                </div>
+
+                {/* ⭐ المدرسة / المركز التعليمي */}
+                <div className="form-group">
+                  <div className="label-wrapper">
+                    <svg className="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 21h18" />
+                      <path d="M5 21V7l8-4v18" />
+                      <path d="M19 21V11l-6-4" />
+                      <path d="M9 9v.01M9 12v.01M9 15v.01M9 18v.01" />
+                    </svg>
+                    <span className="field-label">
+                      المدرسة / المركز التعليمي <span className="required-star">*</span>
+                    </span>
+                  </div>
+                  <select
+                    value={school}
+                    onChange={(e) => setSchool(e.target.value)}
+                    required
+                    className="styled-input select-box"
+                  >
+                    <option value="" disabled>— اختر المدرسة / المركز —</option>
+                    <option value="مدرسة بيارق الخاصة">مدرسة بيارق الخاصة</option>
+                    <option value="مركز النخبة التعليمي">مركز النخبة التعليمي</option>
+                    <option value="مركز ماكس للتعليم والتدريب">مركز ماكس للتعليم والتدريب</option>
+                  </select>
+                </div>
+
+                {/* رقم الجوال */}
+                <div className="form-group">
+                  <div className="label-wrapper">
+                    <svg className="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="5" y="2" width="14" height="20" rx="2" />
+                      <line x1="12" y1="18" x2="12.01" y2="18" />
+                    </svg>
+                    <span className="field-label">
+                      رقم الجوال <span className="required-star">*</span>
+                    </span>
+                  </div>
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value.replace(/\s/g, ''))}
+                    placeholder="059xxxxxxx"
+                    maxLength={10}
+                    required
+                    className="styled-input"
+                    style={{ direction: 'ltr', textAlign: 'right' }}
+                  />
+                </div>
+
+                <button type="submit" className="primary-btn" disabled={loading}>
+                  {loading ? (
+                    <>
+                      <span className="btn-spinner" />
+                      جاري إنشاء الحساب...
+                    </>
+                  ) : (
+                    'إنشاء الحساب'
+                  )}
+                </button>
+              </form>
+
+              <div className="switch-prompt">
+                <span className="prompt-text">لديك حساب بالفعل؟</span>
+                <button type="button" onClick={goToStudentLogin} className="prompt-link">
+                  تسجيل الدخول
+                </button>
+              </div>
+            </>
           )}
-        </div>
+
+          {/* STAFF LOGIN */}
+          {view === 'staff' && (
+            <>
+              <div className="card-header-sub">
+                <h2 className="card-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" width="22" height="22">
+                    <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                    <path d="M6 12v5c0 2 3 3 6 3s6-1 6-3v-5" />
+                  </svg>
+                  بوابة الدخول
+                </h2>
+                <p className="card-desc">
+                  تسجيل دخول المعلمين والإدارة
+                </p>
+              </div>
+
+              <form onSubmit={handleStaffLogin} className="auth-form">
+
+                <div className="form-group">
+                  <div className="label-wrapper">
+                    <svg className="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                      <circle cx="12" cy="7" r="4" />
+                    </svg>
+                    <span className="field-label">اسم المستخدم</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={staffUsername}
+                    onChange={(e) => setStaffUsername(e.target.value)}
+                    placeholder="اسم المستخدم"
+                    required
+                    autoComplete="username"
+                    className="styled-input"
+                    style={{ direction: 'ltr', textAlign: 'right' }}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <div className="label-wrapper">
+                    <svg className="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="3" y="11" width="18" height="11" rx="2" />
+                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                    </svg>
+                    <span className="field-label">كلمة المرور</span>
+                  </div>
+                  <input
+                    type="password"
+                    value={staffPassword}
+                    onChange={(e) => setStaffPassword(e.target.value)}
+                    placeholder="•••••••"
+                    required
+                    autoComplete="current-password"
+                    className="styled-input"
+                    style={{ direction: 'rtl', textAlign: 'right' }}
+                  />
+                </div>
+
+                <button type="submit" className="primary-btn" disabled={loading}>
+                  {loading ? 'جاري التحقق...' : 'دخول'}
+                </button>
+              </form>
+
+              <div className="switch-prompt">
+                <button type="button" onClick={goToStudentLogin} className="prompt-link">
+                  العودة لتسجيل الدخول
+                </button>
+              </div>
+            </>
+          )}
+
+        </main>
+
+        <Footer />
+
       </div>
-      <Footer />
 
-<style>{`
-  @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700&display=swap');
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Caveat:wght@600;700&display=swap');
 
-@font-face {
-  font-family: 'GE SS Two';
-  src: url('/fonts/GE_SS_Two/GE_SS_Two.woff2') format('woff2'),
-       url('/fonts/GE_SS_Two/GE_SS_Two.otf') format('opentype');
-  font-weight: normal;
-  font-style: normal;
-  font-display: swap;
-}
+        * { box-sizing: border-box; }
+        html, body, #root { margin: 0; padding: 0; width: 100%; min-height: 100%; }
+        body { overflow-x: hidden; }
 
-@font-face {
-  font-family: 'GE SS Two';
-  src: url('/fonts/GE_SS_Two/Bold.woff2') format('woff2'),
-       url('/fonts/GE_SS_Two/Bold.otf') format('opentype');
-  font-weight: bold;
-  font-style: normal;
-  font-display: swap;
-}
+        .app-viewport {
+          width: 100%; min-height: 100vh; background: #dbeafb;
+          display: flex; justify-content: center; align-items: flex-start;
+        }
 
-  :root { color-scheme: light only; }
-  * { box-sizing: border-box; }
-  
-  body, html { 
-    margin: 0; 
-    padding: 0; 
-    font-family: 'Cairo', sans-serif; 
-    background: #eef5ff; 
-    color: #1e293b; 
-  }
+        .login-container {
+          direction: rtl;
+          font-family: 'Cairo', sans-serif;
+          width: 100%; max-width: 420px; min-height: 100vh;
+          position: relative;
+          background: linear-gradient(180deg, #e3effc 0%, #dbe8f7 40%, #e1eefb 100%);
+          display: flex; flex-direction: column; align-items: center;
+          padding-bottom: 24px; overflow: hidden;
+        }
 
-  input, select, button, textarea {
-    font-family: 'Cairo', sans-serif;
-  }
+        .hero-header {
+          position: relative; width: 100%; height: 390px;
+          overflow: hidden; isolation: isolate;
+        }
 
-  .auth-page-container {
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    direction: rtl;
-    background: linear-gradient(135deg, #eef5ff 0%, #d8e8fc 100%);
-    position: relative;
-    padding: 20px;
-  }
+        .bg-circle {
+          position: absolute; border-radius: 50%;
+          pointer-events: none; z-index: 1;
+        }
+        .circle-front {
+          top: 105px; right: -72px;
+          width: 355px; height: 355px;
+          background: #cce1f8; opacity: 0.95;
+        }
 
-  .top-logo-container {
-    position: relative;
-    margin-bottom: 15px;
-    z-index: 20;
-    display: flex;
-    justify-content: center;
-    width: 100%;
-    animation: logoEntrance 1s ease-out both;
-  }
+        .hero-glow {
+          position: absolute; top: 10px; left: -100px;
+          width: 230px; height: 230px; border-radius: 50%;
+          background: rgba(255, 255, 255, 0.45);
+          filter: blur(45px); pointer-events: none; z-index: 1;
+        }
 
-  .premium-logo-wrapper {
-    position: relative;
-    display: inline-block;
-    animation: floating 4s ease-in-out infinite;
-    overflow: hidden; 
-    
-    -webkit-mask-image: url("https://i.imgur.com/ETr3K2d.png");
-    mask-image: url("https://i.imgur.com/ETr3K2d.png");
-    -webkit-mask-size: contain;
-    mask-size: contain;
-    -webkit-mask-repeat: no-repeat;
-    mask-repeat: no-repeat;
-  }
+        .teacher-meta {
+          position: absolute; top: 172px; left: 25px; z-index: 6;
+          display: flex; flex-direction: column; align-items: flex-start;
+        }
+        .teacher-title {
+          margin: 0; font-size: 20px; line-height: 1.35;
+          font-weight: 900; color: #0a345c;
+          letter-spacing: -0.3px; white-space: nowrap;
+        }
+        .brush-underline {
+          width: 96px; height: 16px;
+          margin-right: 62px; margin-top: 24px; margin-bottom: -7px;
+        }
+        .brush-underline svg { width: 100%; height: 100%; display: block; }
+        .teacher-sub {
+          font-size: 12.5px; color: #6a8cb2; letter-spacing: 2px;
+          font-weight: 800; margin-top: -34px; margin-right: 13px;
+          font-family: 'Cairo'; direction: ltr;
+        }
 
-  .premium-logo-img {
-    width: 160px;
-    height: auto;
-    display: block;
-    filter: drop-shadow(0 10px 20px rgba(74, 138, 218, 0.15));
-  }
+        .motto-handwritten {
+          position: absolute; top: 36px; right: 22px; z-index: 4;
+          direction: ltr; text-align: left;
+          transform: rotate(-9deg);
+          font-family: 'Caveat', cursive;
+          color: #9ac3ec; font-size: 22px; line-height: 1.05;
+          font-weight: 700; pointer-events: none;
+        }
+        .motto-handwritten div { margin: 0; }
 
-  .premium-logo-wrapper::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: -150%;
-    width: 65%;
-    height: 100%;
-    
-    background: linear-gradient(
-      to right, 
-      rgba(255, 255, 255, 0) 0%, 
-      rgba(255, 255, 255, 0.4) 50%, 
-      rgba(255, 255, 255, 0) 100%
-    );
-    
-    transform: skewX(-25deg);
-    animation: softShine 7s infinite ease-in-out;
-  }
+        .teacher-frame {
+          position: absolute; top: 28px; right: -18px;
+          width: 340px; height: 420px; z-index: 3; cursor: pointer;
+          -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 52%, rgba(0,0,0,0.96) 61%, rgba(0,0,0,0.82) 69%, rgba(0,0,0,0.58) 77%, rgba(0,0,0,0.30) 86%, rgba(0,0,0,0.08) 94%, transparent 100%);
+          mask-image: linear-gradient(to bottom, #000 0%, #000 52%, rgba(0,0,0,0.96) 61%, rgba(0,0,0,0.82) 69%, rgba(0,0,0,0.58) 77%, rgba(0,0,0,0.30) 86%, rgba(0,0,0,0.08) 94%, transparent 100%);
+        }
+        .teacher-img {
+          display: block; width: 100%; height: 100%;
+          object-fit: contain; object-position: top right;
+          transform: scale(1.12) translateX(-15px);
+          transform-origin: top right;
+          user-select: none; -webkit-user-drag: none;
+        }
 
-  .partner-text {
-  text-align: center;
-  backdrop-filter: blur(4px);
-  padding: 8px 20px;
-  border-radius: 40px;
-  margin-bottom: 20px;
-  display: inline-block;
-  width: auto;
-  max-width: 90%;
-  animation: fadeInUp 0.6s ease-out both;
-  }
-.partner-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: #4a8ada;
-  letter-spacing: 0.5px;
-  margin-bottom: -6px;
-}
+        .hero-bottom-fade {
+          position: absolute; left: 0; right: 0; bottom: -1px;
+          height: 145px; z-index: 5; pointer-events: none;
+          background: linear-gradient(to bottom, rgba(225,238,251,0) 0%, rgba(225,238,251,0.08) 15%, rgba(225,238,251,0.30) 35%, rgba(225,238,251,0.62) 58%, rgba(225,238,251,0.90) 78%, #e1eefb 100%);
+        }
 
-.partner-name {
-  font-size: 16px;
-  font-weight: 700;
-  color: #2c5282;
-}
+        .auth-card {
+          position: relative; z-index: 20;
+          width: calc(100% - 36px); margin-top: -32px;
+          background: #ffffff; border-radius: 32px;
+          padding: 34px 24px 28px 24px;
+          box-shadow: 0 10px 30px rgba(10, 40, 80, 0.05);
+          display: flex; flex-direction: column; align-items: center;
+        }
 
-  .auth-card {
-    background: rgba(255, 255, 255, 0.96);
-    backdrop-filter: blur(12px);
-    width: 100%;
-    max-width: 400px;
-    padding: 30px;
-    border-radius: 24px;
-    box-shadow: 0 15px 35px rgba(0, 0, 0, 0.07);
-    z-index: 10;
-    animation: cardFadeIn 0.8s ease-out both;
-    border: 1px solid rgba(255, 255, 255, 0.3);
-  }
+        .card-heading {
+          margin: 0 0 24px 0; font-size: 28px;
+          font-weight: 900; color: #0a345c;
+          text-align: center; line-height: 1.3;
+        }
+        .card-header-sub { text-align: center; margin-bottom: 16px; width: 100%; }
+        .card-desc { margin: -14px 0 16px 0; font-size: 13px; color: #728da9; line-height: 1.6; }
 
-  .auth-title { 
-    text-align: center; 
-    color: #2c3e50; 
-    margin-bottom: 25px; 
-    font-size: 22px; 
-    font-weight: 700; 
-  }
+        .auth-form {
+          width: 100%; display: flex; flex-direction: column; gap: 18px;
+        }
+        .compact-form { gap: 12px; }
+        .form-group { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+        .label-wrapper {
+          display: flex; align-items: center; justify-content: flex-start; gap: 6px;
+        }
+        .field-label { font-size: 15px; font-weight: 800; color: #0a345c; }
+        .field-icon { width: 19px; height: 19px; color: #2575e6; flex-shrink: 0; }
+        .required-star { color: #ef4444; font-weight: 700; }
 
-  .auth-form { display: flex; flex-direction: column; gap: 18px; }
+        .styled-input {
+          width: 100%; height: 54px; padding: 0 18px;
+          background-color: #f8fafc;
+          border: 1.5px solid #d8e5f2;
+          border-radius: 16px; font-size: 15px;
+          color: #0a345c; outline: none;
+          transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+          text-align: right; font-family: 'Cairo', sans-serif;
+        }
+        .styled-input::placeholder { color: #9cb2cb; font-size: 14.5px; }
+        .styled-input:focus {
+          background-color: #ffffff; border-color: #2575e6;
+          box-shadow: 0 0 0 3.5px rgba(37, 117, 230, 0.12);
+        }
+        .select-box { cursor: pointer; }
 
-  .input-group label { 
-    display: flex; align-items: center; gap: 8px; font-size: 14px; 
-    font-weight: 600; color: #4a5568; margin-bottom: 7px; 
-  }
+        .primary-btn {
+          width: 100%; height: 54px; margin-top: 6px;
+          background: #2575e6; border: none; border-radius: 16px;
+          color: #ffffff; font-size: 18px; font-weight: 800;
+          cursor: pointer;
+          box-shadow: 0 8px 20px rgba(37, 117, 230, 0.25);
+          transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+          font-family: 'Cairo', sans-serif;
+          display: flex; align-items: center; justify-content: center; gap: 8px;
+        }
+        .primary-btn:hover:not(:disabled) {
+          transform: translateY(-1px);
+          box-shadow: 0 10px 24px rgba(37, 117, 230, 0.32);
+        }
+        .primary-btn:active:not(:disabled) { transform: translateY(0); }
+        .primary-btn:disabled { opacity: 0.7; cursor: not-allowed; }
 
-  .label-icon { width: 16px; height: 16px; color: #4a8ada; }
+        .btn-spinner {
+          width: 16px; height: 16px;
+          border: 2.5px solid rgba(255, 255, 255, 0.4);
+          border-top-color: #ffffff; border-radius: 50%;
+          animation: spin 0.7s linear infinite;
+          display: inline-block;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
 
-  .input-wrapper input, .input-wrapper select {
-    width: 100%; padding: 13px 15px; border: 1.5px solid #e2e8f0; 
-    border-radius: 12px; font-size: 14px; background: #f8fafc; 
-    color: #1e293b; transition: all 0.3s ease; text-align: right; outline: none;
-  }
+        .switch-prompt {
+          margin-top: 24px; display: flex; align-items: center;
+          justify-content: center; gap: 6px; font-size: 14.5px;
+        }
+        .prompt-text { color: #6883a0; font-weight: 600; }
+        .prompt-link {
+          background: none; border: none; padding: 0;
+          color: #2575e6; font-weight: 800;
+          font-family: inherit; font-size: inherit; cursor: pointer;
+        }
+        .prompt-link:hover { text-decoration: underline; }
 
-  .input-wrapper input:focus, .input-wrapper select:focus {
-    border-color: #4a8ada; background: #ffffff;
-    box-shadow: 0 0 0 4px rgba(74, 138, 218, 0.1);
-  }
-
-  .submit-btn {
-    width: 100%; padding: 14px; border: none; border-radius: 12px;
-    background: linear-gradient(135deg, #4a8ada, #3b76c4);
-    color: white; font-size: 16px; font-weight: 700; cursor: pointer; 
-    transition: 0.3s; box-shadow: 0 8px 15px rgba(74, 138, 218, 0.25); margin-top: 10px;
-  }
-
-  .submit-btn:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 12px 20px rgba(74, 138, 218, 0.35);
-  }
-
-  .toggle-view { text-align: center; margin-top: 20px; font-size: 14px; color: #4a5568; }
-  .toggle-view span { color: #4a8ada; cursor: pointer; font-weight: 700; margin-right: 5px; }
-
-  @keyframes logoEntrance {
-    from { opacity: 0; transform: translateY(-25px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
-
-  @keyframes floating {
-    0%, 100% { transform: translateY(0); }
-    50% { transform: translateY(-10px); }
-  }
-
-  @keyframes cardFadeIn {
-    from { opacity: 0; transform: translateY(20px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
-
-  @keyframes softShine {
-    0% { left: -150%; }
-    40% { left: 150%; } 
-    100% { left: 150%; }
-  }
-
-  @keyframes fadeInUp {
-    from {
-      opacity: 0;
-      transform: translateY(15px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
-
-  @media (max-width: 480px) {
-    .premium-logo-img { width: 140px; }
-    .auth-card { padding: 25px 18px; margin: 10px; }
-    .partner-text { font-size: 12px; padding: 6px 16px; }
-  }
-`}</style>
+        @media (max-width: 380px) {
+          .hero-header { height: 370px; }
+          .teacher-frame { right: -35px; width: 325px; height: 400px; }
+          .teacher-meta { left: 20px; }
+          .teacher-title { font-size: 18px; }
+          .motto-handwritten { right: 18px; top: 32px; font-size: 20px; }
+          .auth-card {
+            width: calc(100% - 28px);
+            padding-left: 20px; padding-right: 20px;
+            border-radius: 28px;
+          }
+          .card-heading { font-size: 25px; }
+        }
+      `}</style>
     </div>
   );
 }
