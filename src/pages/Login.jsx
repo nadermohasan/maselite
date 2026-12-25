@@ -11,15 +11,12 @@ export default function Login() {
   const [view, setView] = useState('student'); // 'student' | 'signup' | 'staff'
   const [loading, setLoading] = useState(false);
 
-  // ⭐ جديد: يمنع وميض نموذج الدخول حتى نتأكد من الجلسة
-  const [authChecking, setAuthChecking] = useState(true);
-
   // STUDENT DATA
   const [studentId, setStudentId] = useState('');
   const [fullName, setFullName] = useState('');
   const [branch, setBranch] = useState('');
   const [phone, setPhone] = useState('');
-  const [school, setSchool] = useState('');
+  const [school, setSchool] = useState(''); // ⭐ جديد
 
   // STAFF DATA (teacher + admin)
   const [staffUsername, setStaffUsername] = useState('');
@@ -34,58 +31,6 @@ export default function Login() {
 
   const navigate = useNavigate();
 
-  // ============================================================
-  // ⭐ التحقق من الجلسة قبل عرض نموذج الدخول (يمنع الوميض)
-  // ============================================================
-  useEffect(() => {
-    let mounted = true;
-
-    const checkSession = async () => {
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-
-        if (!mounted) return;
-
-        if (session?.user) {
-          // الجلسة موجودة → وجّه المستخدم مباشرة لصفحته
-          const { data: profile } = await supabase
-            .from('profiles')
-            .select('role')
-            .eq('id', session.user.id)
-            .maybeSingle();
-
-          if (!mounted) return;
-
-          if (profile?.role === 'admin') {
-            navigate('/admin', { replace: true });
-            return;
-          } else if (profile?.role === 'teacher') {
-            navigate('/teacher', { replace: true });
-            return;
-          } else if (profile?.role === 'student') {
-            navigate('/dashboard', { replace: true });
-            return;
-          }
-        }
-
-        // لا توجد جلسة → أظهر نموذج الدخول
-        setAuthChecking(false);
-      } catch (err) {
-        console.error('Session check error:', err);
-        if (mounted) setAuthChecking(false);
-      }
-    };
-
-    checkSession();
-
-    return () => {
-      mounted = false;
-    };
-  }, [navigate]);
-
-  // ============================================================
-  // جلب بيانات الشريك
-  // ============================================================
   useEffect(() => {
     fetch('/partner.json')
       .then((res) => res.json())
@@ -99,9 +44,6 @@ export default function Login() {
       });
   }, []);
 
-  // ============================================================
-  // اختصارات الدخول السري (Ctrl+Shift+T و رابط ?staff=1)
-  // ============================================================
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
 
@@ -296,7 +238,7 @@ export default function Login() {
           role: 'student',
           branch: branch,
           phone: phone.trim(),
-          school: school,
+          school: school, // ⭐ جديد
         },
       ]);
 
@@ -369,43 +311,6 @@ export default function Login() {
     }
   };
 
-  // ============================================================
-  // ⭐ شاشة تحميل قصيرة أثناء التحقق من الجلسة
-  // ============================================================
-  if (authChecking) {
-    return (
-      <div style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: 'linear-gradient(180deg, #e3effc 0%, #dbe8f7 40%, #e1eefb 100%)',
-        direction: 'rtl',
-        fontFamily: "'Cairo', sans-serif"
-      }}>
-        <div style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: '16px'
-        }}>
-          <div style={{
-            width: '44px',
-            height: '44px',
-            border: '3px solid #e2e8f0',
-            borderTopColor: '#2575e6',
-            borderRadius: '50%',
-            animation: 'spin 0.8s linear infinite'
-          }} />
-          <p style={{ color: '#64748b', fontSize: '14px', margin: 0 }}>
-          
-          </p>
-        </div>
-        <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
-      </div>
-    );
-  }
-
   return (
     <div className="app-viewport">
       <div className="login-container">
@@ -433,6 +338,8 @@ export default function Login() {
               منصة الاختبارات الالكترونية
             </span>
           </div>
+
+
 
           <div className="teacher-frame" onClick={handleLogoClick}>
             <img
@@ -582,7 +489,7 @@ export default function Login() {
                   </select>
                 </div>
 
-                {/* المدرسة / المركز التعليمي */}
+                {/* ⭐ المدرسة / المركز التعليمي */}
                 <div className="form-group">
                   <div className="label-wrapper">
                     <svg className="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
