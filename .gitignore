@@ -91,4 +91,5 @@ render.yaml
 REM
 dir
 npx
-powershell
+powershell 
+/assets/ 

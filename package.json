@@ -33,7 +33,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
-    "@capacitor/assets": "^4.0.0",
+    "@capawesome/capacitor-assets": "^5.0.1",
     "@eslint/js": "^9.39.4",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
