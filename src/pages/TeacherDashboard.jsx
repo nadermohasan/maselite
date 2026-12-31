@@ -2,7 +2,7 @@
 import { useEffect, useState, Fragment } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../supabaseClient";
-import { toast } from "react-hot-toast";
+import { toast } from "../utils/toast";
 import {
   PlusCircle, Trash2, BookOpen, Edit2, X, UploadCloud, CheckCircle2, FileText,
   Upload, Download, FileSpreadsheet, FileJson, AlertCircle, Search, Image as ImageIcon,

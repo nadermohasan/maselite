@@ -1,18 +1,19 @@
-import { HashRouter, Routes, Route, Navigate, useNavigate } from "react-router-dom";
+import "./styles/native-typography.css";
+import { HashRouter, Routes, Route, Navigate, useNavigate, useLocation } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { Capacitor } from "@capacitor/core";
-import { Toaster } from 'react-hot-toast';
 import { supabase } from "./supabaseClient";
 import Login from "./pages/Login";
 import LoginMobile from "./pages/LoginMobile";
-import AdminDashboard from './pages/AdminDashboard';
-import AdminDashboardMobile from './pages/AdminDashboardMobile';
-import TeacherDashboard from './pages/TeacherDashboard';
-import QuizPage from './pages/QuizPage';
-import QuizResult from './pages/QuizResult';
-import NativeBridge from './components/NativeBridge';
+import AdminDashboard from "./pages/AdminDashboard";
+import AdminDashboardMobile from "./pages/AdminDashboardMobile";
+import TeacherDashboard from "./pages/TeacherDashboard";
+import QuizPage from "./pages/QuizPage";
+import QuizResult from "./pages/QuizResult";
+import NativeBridge from "./components/NativeBridge";
+import AppToaster from "./components/AppToaster";
 import AnimatedSplash from "./components/AnimatedSplash";
-
+import LoadingScreen from "./components/LoadingScreen";
 
 // ============================================================
 // ⚙️ إعدادات التواصل
@@ -22,14 +23,38 @@ const ADMIN_PHONE_DISPLAY = "0597780880";
 const ADMIN_NAME = "أ. محمد أبو سليمان";
 
 // ============================================================
+// كشف وضع العرض (Native / Web / Chrome Mobile Emulator)
+// ============================================================
+const isMobileView = () => {
+  if (Capacitor.isNativePlatform()) return true;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("mobile") === "1";
+  } catch {
+    return false;
+  }
+};
+
+// ============================================================
 // مكوّن إعادة التوجيه الذكي للطالب
-// ⭐ مُحدَّث: يستخدم test_activations بدل attempts (المحذوف)
 // ============================================================
 const StudentRedirect = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [status, setStatus] = useState("loading");
+  const [minLoadingDone, setMinLoadingDone] = useState(false);
   const [studentName, setStudentName] = useState("");
   const [studentInfo, setStudentInfo] = useState({ branch: "", school: "" });
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [completedTestId, setCompletedTestId] = useState(null);
+  const [completedReturnMode, setCompletedReturnMode] = useState("result");
+  const [activeTestId, setActiveTestId] = useState(null);
+
+  // ضمان ظهور شاشة التحميل 600ms على الأقل
+  useEffect(() => {
+    const t = setTimeout(() => setMinLoadingDone(true), 600);
+    return () => clearTimeout(t);
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -38,14 +63,14 @@ const StudentRedirect = () => {
       try {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) {
-          navigate('/login', { replace: true });
+          navigate("/login", { replace: true });
           return;
         }
 
         const { data: profile } = await supabase
-          .from('profiles')
-          .select('role, name, branch, school')
-          .eq('id', user.id)
+          .from("profiles")
+          .select("role, name, branch, school")
+          .eq("id", user.id)
           .maybeSingle();
 
         if (isMounted && profile) {
@@ -56,20 +81,19 @@ const StudentRedirect = () => {
           });
         }
 
-        if (profile?.role === 'admin') {
-          navigate('/admin', { replace: true });
+        if (profile?.role === "admin") {
+          navigate("/admin", { replace: true });
           return;
         }
-        if (profile?.role === 'teacher') {
-          navigate('/teacher', { replace: true });
+        if (profile?.role === "teacher") {
+          navigate("/teacher", { replace: true });
           return;
         }
 
-        // ⭐ فحص وجود مادة إنجليزية
         const { data: subject } = await supabase
-          .from('subjects')
-          .select('id, name')
-          .ilike('name', '%إنجليزية%')
+          .from("subjects")
+          .select("id, name")
+          .ilike("name", "%إنجليزية%")
           .limit(1)
           .maybeSingle();
 
@@ -78,13 +102,12 @@ const StudentRedirect = () => {
           return;
         }
 
-        // ⭐ الإصلاح: نستخدم test_activations بدل attempts
         const { data: activation, error: actErr } = await supabase
-          .from('test_activations')
-          .select('id, status, test_id, tests!inner(id, title, is_open)')
-          .eq('student_id', user.id)
-          .eq('status', 'active')
-          .order('created_at', { ascending: false })
+          .from("test_activations")
+          .select("id, status, test_id, tests!inner(id, title, is_open)")
+          .eq("student_id", user.id)
+          .in("status", ["active", "completed"])
+          .order("created_at", { ascending: false })
           .limit(1)
           .maybeSingle();
 
@@ -99,8 +122,35 @@ const StudentRedirect = () => {
           return;
         }
 
-        // ⭐ نوجّه للاختبار (QuizPage يقرأ آخر تفعيل نشط)
-        navigate(`/quiz/${activation.test_id}`, { replace: true });
+        // Returning from an active exam should reveal a continue screen. Without
+        // this hand-off, /dashboard would immediately redirect into the same exam.
+        if (activation.status === "active" && location.state?.fromActiveExam) {
+          if (isMounted) {
+            setActiveTestId(activation.test_id);
+            setStatus("active_return");
+          }
+          return;
+        }
+
+        // When returning from a result or review screen, show a stable hand-off
+        // page instead of immediately redirecting back into the same screen.
+        if (
+          activation.status === "completed" &&
+          (location.state?.fromReview || location.state?.fromResult)
+        ) {
+          if (isMounted) {
+            setCompletedTestId(activation.test_id);
+            setCompletedReturnMode(location.state?.fromReview ? "review" : "result");
+            setStatus("completed");
+          }
+          return;
+        }
+
+        // QuizPage opens QuizResult first for completed attempts.
+        navigate(`/quiz/${activation.test_id}`, {
+          replace: true,
+          state: { enterReview: false },
+        });
       } catch (err) {
         console.error("Redirect error:", err);
         if (isMounted) setStatus("error");
@@ -108,41 +158,119 @@ const StudentRedirect = () => {
     })();
 
     return () => { isMounted = false; };
-  }, [navigate]);
+  }, [navigate, location.state]);
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
-    navigate('/login', { replace: true });
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await supabase.auth.signOut();
+      navigate("/login", { replace: true });
+    } catch (err) {
+      console.error("Logout error:", err);
+      setIsLoggingOut(false);
+    }
   };
 
-  // ============================================================
-  // رقم واتساب مع رسالة جاهزة
-  // ============================================================
   const buildWhatsAppLink = () => {
     const message = `السلام عليكم ${ADMIN_NAME}،
 أنا الطالب/ة: ${studentName || "غير معروف"}
 ${studentInfo.branch ? `الفرع: ${studentInfo.branch}` : ""}
 ${studentInfo.school ? `المركز: ${studentInfo.school}` : ""}
 
-أرغب في تفعيل محاولة اختبار اللغة الإنجليزية على حسابي، وشكراً لك.`;
+أرغب في تفعيل محاولة اختبار اللغة الإنجليزية على حسابي، وشكراً لكم.`;
 
     return `https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(message)}`;
   };
 
   // ============================================================
-  // شاشة التحميل
+  // شاشة التحميل (موحّدة)
   // ============================================================
-  if (status === "loading") {
+  if (status === "loading" || !minLoadingDone || isLoggingOut) {
+    return (
+      <LoadingScreen
+        title={isLoggingOut ? "جاري تسجيل الخروج..." : "جاري التحقق من حالتك..."}
+        subtitle={isLoggingOut ? "يتم إنهاء جلستك بأمان..." : "يرجى الانتظار..."}
+      />
+    );
+  }
+
+  // ============================================================
+  // Active attempt hand-off after the student confirms leaving the exam view.
+  // ============================================================
+  if (status === "active_return") {
     return (
       <div className="status-page">
         <div className="status-bg-blob blob-1"></div>
         <div className="status-bg-blob blob-2"></div>
-        <div className="status-content">
-          <div className="loading-spinner-large">
-            <div className="spinner-ring"></div>
-            <div className="spinner-dot"></div>
+        <div className="status-card fade-in-up">
+          <div className="status-icon-wrapper waiting">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M10 8v8l6-4-6-4Z" />
+            </svg>
           </div>
-          <h2 className="loading-title">جاري التحقق من حالتك...</h2>
+          <h1 className="status-title">الاختبار ما زال نشطًا</h1>
+          <p className="status-message">
+            تم حفظ إجاباتك حتى الآن. يمكنك متابعة الاختبار من حيث توقفت.
+          </p>
+          <div className="status-actions">
+            <button
+              className="btn-status primary"
+              onClick={() => navigate(`/quiz/${activeTestId}`, {
+                replace: true,
+                state: { enterReview: false },
+              })}
+              disabled={!activeTestId}
+            >
+              متابعة الاختبار
+            </button>
+            <button className="btn-status secondary" onClick={handleLogout} disabled={isLoggingOut}>
+              تسجيل الخروج
+            </button>
+          </div>
+        </div>
+        <StatusStyles />
+      </div>
+    );
+  }
+
+  // ============================================================
+  // Completed attempt hand-off after returning from Result or Review.
+  // ============================================================
+  if (status === "completed") {
+    const returningToReview = completedReturnMode === "review";
+
+    return (
+      <div className="status-page">
+        <div className="status-bg-blob blob-1"></div>
+        <div className="status-bg-blob blob-2"></div>
+        <div className="status-card fade-in-up">
+          <div className="status-icon-wrapper success">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <path d="m8 12 2.5 2.5L16 9" />
+            </svg>
+          </div>
+          <h1 className="status-title">تم تسليم الاختبار</h1>
+          <p className="status-message">
+            تم حفظ إجاباتك. يمكنك عرض نتيجتك أو العودة إلى وضع مراجعة الإجابات.
+          </p>
+          <div className="status-actions">
+            <button
+              className="btn-status primary"
+              onClick={() => navigate(`/quiz/${completedTestId}`, {
+                replace: true,
+                state: { enterReview: returningToReview },
+              })}
+              disabled={!completedTestId}
+            >
+              {returningToReview ? "مراجعة الإجابات" : "عرض النتيجة"}
+            </button>
+            <button className="btn-status secondary" onClick={handleLogout} disabled={isLoggingOut}>
+              {isLoggingOut ? "جاري الخروج..." : "تسجيل الخروج"}
+            </button>
+          </div>
         </div>
         <StatusStyles />
       </div>
@@ -188,7 +316,7 @@ ${studentInfo.school ? `المركز: ${studentInfo.school}` : ""}
           >
             <span className="whatsapp-icon-wrapper">
               <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-                <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/>
+                <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
               </svg>
             </span>
             <span className="whatsapp-content">
@@ -215,7 +343,7 @@ ${studentInfo.school ? `المركز: ${studentInfo.school}` : ""}
             </div>
             <div className="step-item">
               <span className="step-number">2</span>
-              <span className="step-text">تواصل مع المعلم أو الأدمن</span>
+              <span className="step-text">أرسل الرسالة الجاهزة للإدارة</span>
             </div>
             <div className="step-item">
               <span className="step-number">3</span>
@@ -224,13 +352,17 @@ ${studentInfo.school ? `المركز: ${studentInfo.school}` : ""}
           </div>
 
           <div className="status-actions">
-            <button className="btn-status secondary" onClick={handleLogout}>
+            <button
+              className="btn-status secondary"
+              onClick={handleLogout}
+              disabled={isLoggingOut}
+            >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" width="18" height="18">
                 <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
                 <polyline points="16 17 21 12 16 7" />
                 <line x1="21" y1="12" x2="9" y2="12" />
               </svg>
-              تسجيل الخروج
+              {isLoggingOut ? "جاري الخروج..." : "تسجيل الخروج"}
             </button>
           </div>
         </div>
@@ -273,7 +405,7 @@ ${studentInfo.school ? `المركز: ${studentInfo.school}` : ""}
           >
             <span className="whatsapp-icon-wrapper">
               <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
-                <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/>
+                <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
               </svg>
             </span>
             <span className="whatsapp-content">
@@ -282,8 +414,12 @@ ${studentInfo.school ? `المركز: ${studentInfo.school}` : ""}
           </a>
 
           <div className="status-actions" style={{ marginTop: "14px" }}>
-            <button className="btn-status secondary" onClick={handleLogout}>
-              تسجيل الخروج
+            <button
+              className="btn-status secondary"
+              onClick={handleLogout}
+              disabled={isLoggingOut}
+            >
+              {isLoggingOut ? "جاري الخروج..." : "تسجيل الخروج"}
             </button>
           </div>
         </div>
@@ -325,7 +461,7 @@ ${studentInfo.school ? `المركز: ${studentInfo.school}` : ""}
         >
           <span className="whatsapp-icon-wrapper">
             <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
-              <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/>
+              <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
             </svg>
           </span>
           <span className="whatsapp-content">
@@ -337,8 +473,12 @@ ${studentInfo.school ? `المركز: ${studentInfo.school}` : ""}
           <button className="btn-status primary" onClick={() => window.location.reload()}>
             إعادة المحاولة
           </button>
-          <button className="btn-status secondary" onClick={handleLogout}>
-            تسجيل الخروج
+          <button
+            className="btn-status secondary"
+            onClick={handleLogout}
+            disabled={isLoggingOut}
+          >
+            {isLoggingOut ? "جاري الخروج..." : "تسجيل الخروج"}
           </button>
         </div>
       </div>
@@ -437,6 +577,12 @@ const StatusStyles = () => (
       background: linear-gradient(135deg, #fee2e2, #fecaca);
       color: #dc2626;
       box-shadow: 0 12px 24px rgba(220, 38, 38, 0.18);
+    }
+
+    .status-icon-wrapper.success {
+      background: linear-gradient(135deg, #dcfce7, #bbf7d0);
+      color: #15803d;
+      box-shadow: 0 12px 24px rgba(22, 163, 74, 0.16);
     }
 
     .status-icon-wrapper svg {
@@ -777,41 +923,37 @@ export default function App() {
 
   return (
     <>
-      {!splashDone && <AnimatedSplash onFinish={() => setSplashDone(true)} />}
-      <Toaster
-        position="top-center"
-        reverseOrder={false}
-        toastOptions={{
-          duration: 4000,
-          style: { fontFamily: 'Cairo, sans-serif', direction: 'rtl', textAlign: 'right' },
-        }}
-      />
+      {!splashDone && (
+        <AnimatedSplash
+          minDuration={1400}
+          onFinish={() => setSplashDone(true)}
+        />
+      )}
+
+      <AppToaster />
+
       <HashRouter>
         <NativeBridge />
         <Routes>
-          <Route path="/" element={Capacitor.isNativePlatform() ? <LoginMobile /> : <Login />} />
-          <Route path="/login" element={Capacitor.isNativePlatform() ? <LoginMobile /> : <Login />} />
+          <Route path="/" element={isMobileView() ? <LoginMobile /> : <Login />} />
+          <Route path="/login" element={isMobileView() ? <LoginMobile /> : <Login />} />
           <Route path="/dashboard" element={<StudentRedirect />} />
 
           <Route
             path="/admin"
             element={
-              Capacitor.isNativePlatform()
-                ? <AdminDashboardMobile />
-                : <AdminDashboard />
+              isMobileView() ? <AdminDashboardMobile /> : <AdminDashboard />
             }
           />
 
           <Route
             path="/teacher"
             element={
-              Capacitor.isNativePlatform()
-                ? <Navigate to="/login" replace />
-                : <TeacherDashboard />
+              isMobileView() ? <Navigate to="/login" replace /> : <TeacherDashboard />
             }
           />
 
-          <Route path="/quiz/:subjectId" element={<QuizPage />} />
+          <Route path="/quiz/:testId" element={<QuizPage />} />
           <Route path="/result" element={<QuizResult />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

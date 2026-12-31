@@ -21,6 +21,7 @@
     "@capacitor/splash-screen": "^9.0.3",
     "@capacitor/status-bar": "^9.0.3",
     "@capacitor/toast": "^9.0.3",
+    "@capgo/capacitor-pretty-toast": "^9.2.2",
     "@supabase/supabase-js": "^2.100.1",
     "framer-motion": "^12.38.0",
     "lucide-react": "^1.16.0",

@@ -1,27 +1,68 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
-import { App as CapacitorApp } from "@capacitor/app";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { Keyboard, KeyboardResize } from "@capacitor/keyboard";
 import { Network } from "@capacitor/network";
 import { SplashScreen } from "@capacitor/splash-screen";
-import { toast } from "react-hot-toast";
+import { toast } from "../utils/toast";
+import { triggerHaptic } from "../utils/haptics";
+import { useBackButton } from "../hooks/useBackButton";
 
-// المسارات اللي لو المستخدم ضغط Back وهي مفتوحة → نأكد الخروج
-const CONFIRM_EXIT_ROUTES = ["/exam", "/test", "/quiz", "/questions"];
+function getInteractiveTarget(target) {
+  let node = target instanceof Element ? target : target?.parentElement;
 
-// المسارات الجذرية → Back = خروج من التطبيق
-const EXIT_ROUTES = ["/", "/login", "/dashboard", "/admin", "/admin-dashboard"];
+  for (let depth = 0; node && depth < 6; depth += 1, node = node.parentElement) {
+    const isSemanticControl = node.matches(
+      "button, a[href], [role='button'], [role='tab'], [role='switch'], [role='checkbox'], [role='radio'], input[type='checkbox'], input[type='radio'], select, summary, [data-haptic]",
+    );
+    let hasPointerCursor = false;
+
+    if (!isSemanticControl) {
+      try {
+        hasPointerCursor = window.getComputedStyle(node).cursor === "pointer";
+      } catch {
+        hasPointerCursor = false;
+      }
+    }
+
+    if (isSemanticControl || hasPointerCursor) {
+      if (
+        node.hasAttribute("disabled") ||
+        node.getAttribute("aria-disabled") === "true" ||
+        node.dataset.haptics === "off"
+      ) {
+        return null;
+      }
+      return node;
+    }
+  }
+
+  return null;
+}
 
 export default function NativeBridge() {
   const navigate = useNavigate();
   const location = useLocation();
   const [online, setOnline] = useState(true);
 
+  // Lowest-priority Back handler: screen hooks and open overlays always run first.
+  // A root screen remains open; no native application exit is requested.
+  useBackButton(() => {
+    const historyIndex = Number(window.history.state?.idx);
+    if (Number.isInteger(historyIndex) && historyIndex > 0) {
+      navigate(-1);
+      return;
+    }
+
+    if (location.pathname !== "/" && location.pathname !== "/login") {
+      navigate("/login", { replace: true });
+    }
+  }, true, -100);
+
   // ---------- 1) Status Bar + Keyboard + Splash ----------
   useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
+    if (!Capacitor.isNativePlatform()) return undefined;
 
     StatusBar.setStyle({ style: Style.Light }).catch(() => {});
     StatusBar.setBackgroundColor({ color: "#ffffff" }).catch(() => {});
@@ -30,74 +71,83 @@ export default function NativeBridge() {
     Keyboard.setResizeMode({ mode: KeyboardResize.Body }).catch(() => {});
     Keyboard.setScroll({ isDisabled: false }).catch(() => {});
 
-    const t = setTimeout(() => {
+    const splashTimer = window.setTimeout(() => {
       SplashScreen.hide({ fadeOutDuration: 150 }).catch(() => {});
     }, 100);
 
-    return () => clearTimeout(t);
+    return () => window.clearTimeout(splashTimer);
   }, []);
 
-  // ---------- 2) Back Button ----------
+  // ---------- 2) App-wide native haptics ----------
   useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
+    if (!Capacitor.isNativePlatform()) return undefined;
 
-    const listenerPromise = CapacitorApp.addListener("backButton", () => {
-      const path = location.pathname;
-
-      if (CONFIRM_EXIT_ROUTES.some((r) => path.startsWith(r))) {
-        const ok = window.confirm(
-          "هل تريد الخروج؟ سيتم فقدان إجاباتك الحالية."
-        );
-        if (ok) navigate("/dashboard");
-        return;
-      }
-
-      if (EXIT_ROUTES.includes(path)) {
-        CapacitorApp.exitApp();
-        return;
-      }
-
-      window.history.back();
-    });
-
-    return () => {
-      listenerPromise.then((l) => l.remove());
+    const handleInteractiveClick = (event) => {
+      const control = getInteractiveTarget(event.target);
+      if (!control) return;
+      triggerHaptic(control.dataset.haptic || "Light");
     };
-  }, [location.pathname, navigate]);
 
-  // ---------- 3) Network Banner ----------
+    // Run after screen click handlers so their success/error haptics take priority.
+    // One delegated listener adds a light default only when the action did not vibrate.
+    document.addEventListener("click", handleInteractiveClick);
+    return () => document.removeEventListener("click", handleInteractiveClick);
+  }, []);
+
+  // ---------- 3) Network status ----------
   useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
+    if (!Capacitor.isNativePlatform()) return undefined;
 
-    let handle;
+    let networkListener;
+    let active = true;
+
     Network.addListener("networkStatusChange", (status) => {
+      if (!active) return;
       setOnline(status.connected);
       if (!status.connected) {
+        // Network notification: let the user know that online actions are unavailable.
+        // إشعار error: يوضح سبب تعذّر العملية أو فشلها، ويوجه المستخدم لمعرفة أن الإجراء لم يكتمل.
         toast.error("لا يوجد اتصال بالإنترنت", { id: "net-offline" });
+      } else {
+        toast.dismiss("net-offline");
       }
-    }).then((h) => {
-      handle = h;
-    });
+    })
+      .then((listener) => {
+        if (active) networkListener = listener;
+        else listener?.remove?.();
+      })
+      .catch((error) => console.warn("Network listener failed:", error));
 
-    Network.getStatus().then((s) => {
-      setOnline(s.connected);
-    });
+    Network.getStatus()
+      .then((status) => {
+        if (active) setOnline(status.connected);
+      })
+      .catch((error) => console.warn("Could not read network status:", error));
 
-    return () => handle?.remove();
+    return () => {
+      active = false;
+      networkListener?.remove?.();
+    };
   }, []);
 
-  // ---------- 4) Class "native" للـCSS ----------
+  // ---------- 4) Native CSS class ----------
   useEffect(() => {
-    if (Capacitor.isNativePlatform()) {
-      document.documentElement.classList.add("native");
-      document.body.classList.add("native");
-    }
+    if (!Capacitor.isNativePlatform()) return undefined;
+
+    document.documentElement.classList.add("native");
+    document.body.classList.add("native");
+
+    return () => {
+      document.documentElement.classList.remove("native");
+      document.body.classList.remove("native");
+    };
   }, []);
 
-  // ---------- 5) بانر offline ----------
+  // ---------- 5) Offline banner ----------
   if (!online && Capacitor.isNativePlatform()) {
     return (
       <div
+        role="status"
         style={{
           position: "fixed",
           top: 0,
@@ -108,7 +158,7 @@ export default function NativeBridge() {
           padding: "8px 16px",
           textAlign: "center",
           fontSize: "0.85rem",
-          fontWeight: 600,
+          fontWeight: 700,
           zIndex: 10000,
           fontFamily: "'Cairo', sans-serif",
         }}
