@@ -5,38 +5,33 @@ const DEFAULT_ICON_SRC = "/assets/logoFooter.png";
 export default function Footer({ version = "1.0.0", logoSrc = DEFAULT_ICON_SRC }) {
   return (
     <footer className="app-footer" aria-label="تذييل التطبيق">
-      <div className="app-footer__rule" aria-hidden="true" />
+      <div className="app-footer__inner">
+        <div className="app-footer__credits" dir="ltr">
+          <CreditLine icon={<BrandMarkIcon logoSrc={logoSrc} />}>
+            <span className="app-footer__label">Powered by</span>
+            <strong>Moh'd Abu Sulieman</strong>
+          </CreditLine>
 
-      <div className="app-footer__credits" dir="ltr">
-        <CreditLine icon={<BrandMarkIcon logoSrc={logoSrc} />}>
-          <span>Powered by</span>
-          <strong>Moh'd Abu Sulieman</strong>
-        </CreditLine>
-        <CreditLine icon={<CodeIcon />}>
-          <span>Developed by:</span>
-          <strong>Nader Mohamed</strong>
-        </CreditLine>
+          <span className="app-footer__divider" aria-hidden="true" />
+
+          <CreditLine icon={<CodeIcon />}>
+            <span className="app-footer__label">Developed by</span>
+            <strong>Nader Mohamed</strong>
+          </CreditLine>
+        </div>
+
+        
       </div>
-
-      {version ? (
-        <span className="app-footer__version" dir="ltr">
-          Official Version {version}
-        </span>
-      ) : null}
 
       <style>{`
         .app-footer {
-          --footer-text: var(--ink-body, #465A75);
-          --footer-muted: var(--ink-muted, #667892);
-          --footer-accent: var(--accent, #315FA8);
-          --footer-icon-size: 14px;
-          --footer-line-height: 22px;
+          --footer-ink: var(--elite-text, var(--md-on-surface, #14233B));
+          --footer-muted: var(--elite-text-muted, var(--md-on-surface-variant, #667892));
+          --footer-accent: var(--elite-primary, var(--md-primary, #315FA8));
+          --footer-line: var(--elite-border-soft, var(--md-outline, #DCE5EF));
 
-          display: flex;
-          flex-direction: column;
-          align-items: center;
           width: 100%;
-          padding: 10px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+          padding: 19px 14px calc(12px + env(safe-area-inset-bottom, 0px));
           color: var(--footer-muted);
           background: transparent;
           font-family: 'Cairo', 'Noto Sans Arabic', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -45,31 +40,21 @@ export default function Footer({ version = "1.0.0", logoSrc = DEFAULT_ICON_SRC }
           user-select: none;
           -webkit-user-select: none;
           -webkit-tap-highlight-color: transparent;
-          touch-action: manipulation;
         }
 
-        .app-footer__rule {
+        .app-footer__inner {
           width: 100%;
-          max-width: 340px;
-          height: 1px;
-          margin: 0 auto 12px;
-          background: linear-gradient(
-            90deg,
-            transparent 0%,
-            color-mix(in srgb, var(--footer-muted) 28%, transparent) 18%,
-            color-mix(in srgb, var(--footer-muted) 28%, transparent) 82%,
-            transparent 100%
-          );
+          max-width: 540px;
+          margin: 0 auto;
         }
 
+        /* Editorial signature: text and marks sit directly on the page, not in cards. */
         .app-footer__credits {
           display: flex;
-          flex-direction: column;
           align-items: center;
           justify-content: center;
-          gap: 5px;
+          gap: clamp(13px, 3.5vw, 25px);
           width: 100%;
-          max-width: 100%;
           direction: ltr;
         }
 
@@ -77,134 +62,155 @@ export default function Footer({ version = "1.0.0", logoSrc = DEFAULT_ICON_SRC }
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          gap: 7px;
-          max-width: 100%;
-          min-height: var(--footer-line-height);
-          margin: 0;
-          padding: 0 4px;
-          color: var(--footer-muted);
-          font-size: 11.5px;
-          font-weight: 600;
-          line-height: 1.5;
-          text-align: center;
-          white-space: normal;
-          unicode-bidi: isolate;
-        }
-
-        .app-footer__line-copy {
-          display: inline-flex;
-          flex-wrap: wrap;
-          align-items: baseline;
-          justify-content: center;
-          column-gap: 5px;
-          row-gap: 1px;
+          gap: 6px;
           min-width: 0;
-          text-align: center;
-        }
-
-        .app-footer__line span {
+          margin: 0;
+          padding: 2px 0;
           color: var(--footer-muted);
-          opacity: .92;
-        }
-
-        .app-footer__line strong {
-          color: var(--footer-text);
-          font-size: 11.5px;
-          font-weight: 800;
-          letter-spacing: -0.12px;
+          text-align: left;
+          white-space: nowrap;
+          flex: 0 1 auto;
         }
 
         .app-footer__icon-wrap {
           display: inline-flex;
-          flex: 0 0 var(--footer-icon-size);
+          flex: 0 0 21px;
           align-items: center;
           justify-content: center;
-          width: var(--footer-icon-size);
-          height: var(--footer-icon-size);
+          width: 21px;
+          height: 21px;
           color: var(--footer-accent);
-          opacity: .85;
-          transform: translateY(0.5px);
+          opacity: .92;
         }
 
         .app-footer__icon {
           display: block;
-          width: 100%;
-          height: 100%;
+          width: 18px;
+          height: 18px;
           fill: none;
           stroke: currentColor;
-          stroke-width: 2;
+          stroke-width: 1.8;
           stroke-linecap: round;
           stroke-linejoin: round;
         }
 
         .app-footer__logo-img {
           display: block;
-          width: 100%;
-          height: 100%;
+          width: 21px;
+          height: 21px;
           object-fit: contain;
-          border-radius: 2px;
         }
 
-        .app-footer__version {
-          margin-top: 7px;
+        .app-footer__line-copy {
+          display: inline-flex;
+          flex-direction: row;
+          flex-wrap: nowrap;
+          align-items: baseline;
+          justify-content: center;
+          gap: 4px;
+          min-width: 0;
+          line-height: 1.35;
+          white-space: nowrap;
+        }
+
+        .app-footer__label {
           color: var(--footer-muted);
           font-size: 9.5px;
           font-weight: 600;
+          letter-spacing: .12px;
+          opacity: .9;
+        }
+
+        .app-footer__line strong {
+          color: var(--footer-ink);
+          font-size: 11.5px;
+          font-weight: 800;
+          letter-spacing: -.15px;
+        }
+
+        .app-footer__divider {
+          display: block;
+          flex: 0 0 1px;
+          width: 1px;
+          height: 27px;
+          background: linear-gradient(180deg, transparent, var(--footer-line) 22%, var(--footer-line) 78%, transparent);
+        }
+
+        .app-footer__meta {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 9px;
+          margin-top: 12px;
+        }
+
+        .app-footer__meta-rule {
+          display: block;
+          width: 17px;
+          height: 1px;
+          background: var(--footer-line);
+          opacity: .8;
+        }
+
+        .app-footer__version {
+          color: var(--footer-muted);
+          font-size: 8px;
+          font-weight: 700;
           line-height: 1.2;
+          letter-spacing: 1px;
           opacity: .78;
           font-variant-numeric: tabular-nums;
-          letter-spacing: .3px;
           text-align: center;
         }
 
-        /* أندرويد: شاشات ضيقة */
-        @media (max-width: 360px) {
-          .app-footer {
-            padding-inline: 8px;
-            --footer-icon-size: 13px;
-            --footer-line-height: 20px;
-          }
-          .app-footer__line,
-          .app-footer__line strong {
-            font-size: 10.5px;
-          }
-          .app-footer__version {
-            font-size: 9px;
-          }
-        }
-
-        /* أندرويد: شاشات قصيرة (landscape أو صغيرة) */
-        @media (max-height: 640px) {
-          .app-footer {
-            padding-top: 6px;
-            padding-bottom: calc(5px + env(safe-area-inset-bottom, 0px));
-          }
-          .app-footer__rule {
-            margin-bottom: 8px;
-          }
+        /* Compact screens keep both credits in one centered horizontal row. */
+        @media (max-width: 430px) {
+          .app-footer { padding-inline: 8px; padding-top: 15px; }
           .app-footer__credits {
-            gap: 3px;
+            flex-direction: row;
+            flex-wrap: nowrap;
+            align-items: center;
+            gap: clamp(7px, 2vw, 13px);
           }
-          .app-footer__line {
-            min-height: 18px;
+          .app-footer__line { min-height: 22px; gap: 4px; }
+          .app-footer__icon-wrap,
+          .app-footer__logo-img { width: 17px; height: 17px; }
+          .app-footer__icon-wrap { flex-basis: 17px; }
+          .app-footer__line-copy { gap: 3px; }
+          .app-footer__label { font-size: clamp(7.5px, 2vw, 9px); }
+          .app-footer__line strong { font-size: clamp(8.4px, 2.25vw, 10.2px); letter-spacing: -.2px; }
+          .app-footer__divider {
+            width: 1px;
+            height: 22px;
+            flex-basis: 1px;
+            background: linear-gradient(180deg, transparent, var(--footer-line) 20%, var(--footer-line) 80%, transparent);
           }
-          .app-footer__version {
-            margin-top: 5px;
-          }
+          .app-footer__meta { margin-top: 10px; }
         }
 
-        /* الوضع الداكن: تباين أوضح */
+        @media (max-width: 340px) {
+          .app-footer { padding-inline: 5px; }
+          .app-footer__credits { gap: 6px; }
+          .app-footer__line { gap: 3px; }
+          .app-footer__icon-wrap,
+          .app-footer__logo-img { width: 15px; height: 15px; }
+          .app-footer__icon-wrap { flex-basis: 15px; }
+          .app-footer__line-copy { gap: 2px; }
+          .app-footer__line strong { font-size: 8px; }
+          .app-footer__label { font-size: 7px; }
+        }
+
+        .ma-theme-dark .app-footer,
         .is-theme-dark .app-footer,
         [data-theme="dark"] .app-footer {
-          --footer-text: var(--ink-primary, #E5EAF2);
-          --footer-muted: var(--ink-muted, #91A0B4);
-          --footer-accent: var(--accent, #A9C4F0);
+          --footer-ink: var(--elite-text-strong, var(--md-on-surface, #F1F5F9));
+          --footer-muted: var(--elite-text-muted, var(--md-on-surface-variant, #A8B6C9));
+          --footer-accent: var(--elite-primary, var(--md-primary, #A9C4F0));
+          --footer-line: var(--elite-border-soft, var(--md-outline, #40516A));
         }
 
         @media (prefers-reduced-motion: reduce) {
-          .app-footer *,
-          .app-footer *::before,
-          .app-footer *::after {
+          .app-footer *, .app-footer *::before, .app-footer *::after {
             animation-duration: .01ms !important;
             transition-duration: .01ms !important;
           }
@@ -230,6 +236,7 @@ function CodeIcon() {
     <svg className="app-footer__icon" viewBox="0 0 24 24" aria-hidden="true">
       <polyline points="16 18 22 12 16 6" />
       <polyline points="8 6 2 12 8 18" />
+      <path d="m14 4-4 16" />
     </svg>
   );
 }
@@ -240,8 +247,8 @@ function BrandMarkIcon({ logoSrc }) {
   if (!logoSrc || failed) {
     return (
       <svg className="app-footer__icon" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="3" y="3" width="18" height="18" rx="5" />
-        <path d="M8 15V9l4 4 4-4v6" />
+        <path d="M4 19V5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21" />
+        <path d="M8 8h8M8 12h6" />
       </svg>
     );
   }

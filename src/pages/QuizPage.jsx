@@ -1,20 +1,12 @@
 import { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { supabase } from "../supabaseClient";
 import { toast } from "../utils/toast";
 import ConfirmDialog from "./ConfirmDialog";
 import LoadingScreen from "../components/LoadingScreen";
-import { Capacitor } from "@capacitor/core";
-import { Haptics, ImpactStyle } from "@capacitor/haptics";
 import { useBackButton } from "../hooks/useBackButton";
-
-const triggerHaptic = async (style = "Light") => {
-  if (!Capacitor.isNativePlatform()) return;
-  try {
-    const impactStyle = ImpactStyle[style] || ImpactStyle.Light;
-    await Haptics.impact({ style: impactStyle });
-  } catch {}
-};
+import { triggerHaptic } from "../utils/haptics";
+import { PrivacyScreen } from "../utils/privacyScreen";
 
 const formatDegree = (degree) => (!degree ? "" : degree === 1 ? "1 pt" : `${degree} pts`);
 
@@ -71,7 +63,9 @@ const IconChevron = ({ dir = "right" }) => (
 
 export default function QuizPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { testId: routeTestId } = useParams();
+  const enterReviewMode = location.state?.enterReview === true;
 
   const [subjectName, setSubjectName] = useState("");
   const [blocks, setBlocks] = useState([]);
@@ -89,6 +83,9 @@ export default function QuizPage() {
   const [activationId, setActivationId] = useState(null);
   const [testInfo, setTestInfo] = useState(null);
   const [isReviewMode, setIsReviewMode] = useState(false);
+  const [completedResultState, setCompletedResultState] = useState(
+    () => location.state?.resultState || null,
+  );
 
   // Native overlay used to read the current passage on compact screens.
   const [passageSheetOpen, setPassageSheetOpen] = useState(false);
@@ -258,36 +255,17 @@ export default function QuizPage() {
   const handleConfirm = () => { confirmState.resolve?.(true); setConfirmState((p) => ({ ...p, isOpen: false })); };
   const handleCancel = () => { confirmState.resolve?.(false); setConfirmState((p) => ({ ...p, isOpen: false })); };
 
-  useBackButton(async () => {
-    if (loading) return;
+  useBackButton(() => {
+    // During an active exam, consume Android's hardware Back press entirely.
+    // Students can still move between questions using the in-app question controls.
+    if (!isReviewMode) return;
 
-    if (confirmState.isOpen) {
-      handleCancel();
-      return;
-    }
-
-    if (passageSheetOpen) {
-      setPassageSheetOpen(false);
-      return;
-    }
-
-    if (isReviewMode) {
-      navigate("/dashboard", { replace: true, state: { fromReview: true } });
-      return;
-    }
-
-    if (submitting || submissionInFlightRef.current || hasAutoSubmitted.current) {
-      return;
-    }
-
-    const ok = await showConfirm({
-      title: "Leave Exam?",
-      message: "Your answers are saved. Do you want to return to dashboard?",
-      confirmText: "Leave",
-      cancelText: "Stay",
-    });
-    if (ok) {
-      navigate("/dashboard", { replace: true });
+    // In review mode, Android Back always returns to the result screen.
+    // QuizResult passes its payload along when opening review, and QuizPage
+    // also rebuilds it from the completed activation as a fallback.
+    const resultState = completedResultState || location.state?.resultState;
+    if (resultState) {
+      navigate("/result", { replace: true, state: resultState });
     }
   });
 
@@ -299,6 +277,7 @@ export default function QuizPage() {
     if (!navigator.onLine) {
       pendingSubmissionIsAuto.current = pendingSubmissionIsAuto.current === true ? true : isAuto;
       persistAttemptLocally();
+      // إشعار error: يوضح سبب تعذّر العملية أو فشلها، ويوجه المستخدم لمعرفة أن الإجراء لم يكتمل.
       toast.error("No internet connection. Your answers are safely saved.");
       setOfflineError(true);
       return false;
@@ -465,6 +444,7 @@ export default function QuizPage() {
           studentName,
           subjectName: testInfo?.title || subjectName,
           testTitle: testInfo?.title,
+          testId: testInfo?.id || routeTestId,
           autoSubmitted: isAuto || deadlinePassed,
         },
         replace: true,
@@ -481,6 +461,7 @@ export default function QuizPage() {
       setSubmitting(false);
       setOfflineError(true);
       if (deadlinePassed) setTimeLeft(0);
+      // إشعار error: يوضح سبب تعذّر العملية أو فشلها، ويوجه المستخدم لمعرفة أن الإجراء لم يكتمل.
       toast.error("Submission failed: " + err.message);
 
       if (pendingSubmissionIsAuto.current === true && navigator.onLine && !autoRetryTimerRef.current) {
@@ -623,10 +604,12 @@ export default function QuizPage() {
     if (loading || isReviewMode || timeLeft === null) return;
     if (timeLeft <= 300 && timeLeft > 60 && !warnedFiveMin.current) {
       warnedFiveMin.current = true;
+      // إشعار info: يعرض معلومة أو حالة لا تمثل نجاحًا أو خطأً في النظام.
       toast("5 minutes remaining", { icon: "⏳" });
     }
     if (timeLeft <= 60 && timeLeft > 0 && !warnedOneMin.current) {
       warnedOneMin.current = true;
+      // إشعار error: يوضح سبب تعذّر العملية أو فشلها، ويوجه المستخدم لمعرفة أن الإجراء لم يكتمل.
       toast.error("Less than 1 minute remaining!");
     }
   }, [loading, timeLeft, isReviewMode]);
@@ -647,6 +630,7 @@ export default function QuizPage() {
         const shouldAutoSubmit = pendingSubmissionIsAuto.current === true || deadlineExpired;
         pendingSubmissionIsAuto.current = null;
         setOfflineError(false);
+        // إشعار success: يؤكد للمستخدم اكتمال الإجراء بنجاح وحفظ النتيجة.
         toast.success("Connection restored. Submitting…");
         performSubmit(shouldAutoSubmit);
       } else {
@@ -728,7 +712,8 @@ export default function QuizPage() {
         .eq("id", activation.tests.subject_id)
         .single();
       if (subjectInfoError) throw subjectInfoError;
-      setSubjectName(subjectInfo?.name || "اختبار");
+      const resolvedSubjectName = subjectInfo?.name || "اختبار";
+      setSubjectName(resolvedSubjectName);
 
       if (!isCompleted) {
         const durationMinutes = Number(subjectInfo?.duration_minutes) > 0
@@ -825,11 +810,18 @@ export default function QuizPage() {
       setBlocks(finalBlocks);
       setCurrentBlockIndex(0);
 
+      const resultQuestions = finalBlocks.flatMap((block) =>
+        block.type === "passage" ? block.questions : block.question ? [block.question] : [],
+      );
+      const totalPossible = resultQuestions.reduce(
+        (sum, question) => sum + Number(question.degree || 1),
+        0,
+      );
+
       const savedFlags = localStorage.getItem(`quiz_flags_${user.id}_${activation.id}`);
       if (savedFlags) { try { setFlaggedBlocks(JSON.parse(savedFlags)); } catch {} }
 
       if (isCompleted) {
-        setIsReviewMode(true);
         setDeadlineAt(null);
         deadlineAtRef.current = null;
         pendingSubmissionIsAuto.current = null;
@@ -841,12 +833,50 @@ export default function QuizPage() {
         if (answersError) throw answersError;
 
         const map = {};
-        (answers || []).forEach((a) => {
-          if (a.test_questions?.question_id) map[a.test_questions.question_id] = a.selected_option;
+        (answers || []).forEach((answer) => {
+          const questionId = answer.test_questions?.question_id;
+          if (questionId) map[questionId] = answer.selected_option;
         });
         setSelectedAnswers(map);
         setTimeLeft(null);
         hasAutoSubmitted.current = true;
+
+        // Build and retain the result payload for both the initial result screen
+        // and the native Back action from the later review screen.
+        let resultStudentName = "طالب";
+        const { data: studentProfile } = await supabase
+          .from("profiles")
+          .select("name")
+          .eq("id", user.id)
+          .maybeSingle();
+        if (studentProfile?.name) resultStudentName = studentProfile.name;
+
+        const resultPayload = {
+          score: Number(activation.score || 0),
+          totalPossible,
+          total_questions: resultQuestions.length,
+          questions: resultQuestions,
+          selectedAnswers: map,
+          studentName: resultStudentName,
+          subjectName: resolvedSubjectName,
+          testTitle: activation.tests?.title || resolvedSubjectName,
+          testId: activation.test_id,
+          autoSubmitted: Boolean(
+            activation.auto_submitted ||
+            activation.auto_submitted_at ||
+            activation.submission_type === "auto",
+          ),
+        };
+        setCompletedResultState(resultPayload);
+
+        // A completed attempt always opens the score/result screen first.
+        // The student enters QuizPage review mode only from QuizResult's button.
+        if (!enterReviewMode) {
+          navigate("/result", { replace: true, state: resultPayload });
+          return;
+        }
+
+        setIsReviewMode(true);
       } else {
         setIsReviewMode(false);
         hasAutoSubmitted.current = false;
@@ -931,7 +961,7 @@ export default function QuizPage() {
     } finally {
       setTimeout(() => setLoading(false), 300);
     }
-  }, [navigate, routeTestId]);
+  }, [navigate, routeTestId, enterReviewMode]);
 
   useEffect(() => {
     fetchQuizData();
@@ -940,6 +970,19 @@ export default function QuizPage() {
       if (autoRetryTimerRef.current) clearTimeout(autoRetryTimerRef.current);
     };
   }, [fetchQuizData]);
+
+  // Privacy protection is active only while a real, unfinished exam is open.
+  // Completed attempts opened in review mode and the result screen stay shareable.
+  // The serialized native wrapper ensures enable/disable calls cannot race during
+  // route changes or React StrictMode's development effect re-mounts.
+  useEffect(() => {
+    if (loading || !activationId || isReviewMode) return undefined;
+
+    void PrivacyScreen.enable();
+    return () => {
+      void PrivacyScreen.disable();
+    };
+  }, [loading, activationId, isReviewMode]);
 
   const goToBlock = useCallback((idx) => {
     setCurrentBlockIndex(idx);
@@ -1145,7 +1188,13 @@ export default function QuizPage() {
             {submitting ? "Submitting…" : "Submit"}
           </button>
         ) : (
-          <button type="button" onClick={() => navigate("/dashboard", { replace: true, state: { fromReview: true } })} className="q-home-btn">
+          <button
+            type="button"
+            onClick={() => completedResultState
+              ? navigate("/result", { replace: true, state: completedResultState })
+              : navigate("/dashboard", { replace: true, state: { fromReview: true } })}
+            className="q-home-btn"
+          >
             Done
           </button>
         )}

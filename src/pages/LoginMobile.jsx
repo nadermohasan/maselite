@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { App as CapacitorApp } from "@capacitor/app";
 import { supabase } from "../supabaseClient";
 import { toast } from "../utils/toast";
 import Footer from "./Footer";
 import LoadingScreen from "../components/LoadingScreen";
-import { App } from "@capacitor/app";
 import { useBackButton } from "../hooks/useBackButton";
+import brandLogo from "../assets/logo.png";
 const EMAIL_DOMAIN = "maselite";
 const TEACHER_IMAGE = "/teacher.png";
-const brandLogo = "../assets/logo.png";
 const SECRET_CLICK_THRESHOLD = 5;
 const SECRET_CLICK_WINDOW_MS = 1800;
 const MIN_AUTH_LOADING_MS = 600;
@@ -384,6 +384,7 @@ export default function Login() {
   const reportError = useCallback((message) => {
     const localizedMessage = trStaff(message);
     setFormNotice({ type: "error", message: localizedMessage });
+    // إشعار error: يوضح سبب تعذّر العملية أو فشلها، ويوجه المستخدم لمعرفة أن الإجراء لم يكتمل.
     toast.error(localizedMessage);
   }, [trStaff]);
 
@@ -404,6 +405,7 @@ export default function Login() {
     resetAllFields();
     setStaffLanguage(savedLanguage);
     setView("staff");
+    // إشعار success: يؤكد للمستخدم اكتمال الإجراء بنجاح وحفظ النتيجة.
     toast.success(translateStaffLogin("تم فتح بوابة الدخول", savedLanguage));
   }, [resetAllFields]);
 
@@ -485,14 +487,16 @@ export default function Login() {
   };
 
 useBackButton(() => {
-  if (loading) return; 
+  if (loading) return;
 
+  // Close secondary login views first. Back from the main student-login screen
+  // exits Android without signing out or clearing the persisted Supabase session.
   if (view !== "student") {
     switchToView("student");
     return;
   }
 
-  App.exitApp();
+  return CapacitorApp.exitApp();
 });
 
   // ============ STUDENT LOGIN ============
@@ -526,6 +530,7 @@ useBackButton(() => {
           type: "info",
           message: "رقم الهوية غير مسجل.",
         });
+        // إشعار info: يعرض معلومة أو حالة لا تمثل نجاحًا أو خطأً في النظام.
         toast("أكمل بياناتك لإنشاء حساب.", { icon: "" });
         return;
       }
@@ -550,6 +555,7 @@ useBackButton(() => {
         throw new Error("Authentication session was not created.");
       }
 
+      // إشعار success: يؤكد للمستخدم اكتمال الإجراء بنجاح وحفظ النتيجة.
       toast.success("تم تسجيل الدخول بنجاح.");
       navigationStartedRef.current = true;
       navigate("/dashboard", { replace: true });
@@ -661,10 +667,12 @@ useBackButton(() => {
           type: "info",
           message: "سجل الدخول برقم الهوية للمتابعة.",
         });
+        // إشعار success: يؤكد للمستخدم اكتمال الإجراء بنجاح وحفظ النتيجة.
         toast.success("تم إنشاء الحساب بنجاح.");
         return;
       }
 
+      // إشعار success: يؤكد للمستخدم اكتمال الإجراء بنجاح وحفظ النتيجة.
       toast.success("تم إنشاء حسابك بنجاح.");
       navigationStartedRef.current = true;
       navigate("/dashboard", { replace: true });
@@ -718,10 +726,12 @@ useBackButton(() => {
       if (profileError) throw profileError;
 
       if (profile?.role === "teacher") {
+        // إشعار success: يؤكد للمستخدم اكتمال الإجراء بنجاح وحفظ النتيجة.
         toast.success(isEnglishStaff ? `${trStaff("مرحبًا بك أ.")} ${profile.name || ""}` : `مرحبًا بك أ. ${profile.name || ""}`);
         navigationStartedRef.current = true;
         navigate("/teacher", { replace: true });
       } else if (profile?.role === "admin") {
+        // إشعار success: يؤكد للمستخدم اكتمال الإجراء بنجاح وحفظ النتيجة.
         toast.success(isEnglishStaff ? `${trStaff("مرحبًا بك")} ${profile.name || ""}` : `مرحبًا بك ${profile.name || ""}`);
         navigationStartedRef.current = true;
         navigate("/admin", { replace: true });

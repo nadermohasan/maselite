@@ -3,19 +3,10 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { supabase } from "../supabaseClient";
 import { toast } from "../utils/toast";
 import LoadingScreen from "../components/LoadingScreen";
-import { App } from "@capacitor/app";
-import { Capacitor } from "@capacitor/core";
-import { Haptics, ImpactStyle } from "@capacitor/haptics";
 import { useBackButton } from "../hooks/useBackButton";
+import { triggerHaptic } from "../utils/haptics";
 
 const LOGO_URL = "https://i.imgur.com/U5iofms.png";
-
-const triggerHaptic = async (style = "Light") => {
-  if (!Capacitor.isNativePlatform()) return;
-  try {
-    await Haptics.impact({ style: ImpactStyle[style] || ImpactStyle.Light });
-  } catch {}
-};
 
 const ORDINALS = [
   "الأول", "الثاني", "الثالث", "الرابع", "الخامس",
@@ -249,7 +240,7 @@ export default function QuizResult() {
       setMapOpen(false);
       return;
     }
-    navigate("/dashboard", { replace: true });
+    navigate("/dashboard", { replace: true, state: { fromResult: true } });
   });
 
   useEffect(() => {
@@ -270,29 +261,6 @@ export default function QuizResult() {
     if (firstItemToReview) initial[firstItemToReview.q.id] = true;
     setExpandedIds(initial);
   }, [enrichedQuestions]);
-
-  useEffect(() => {
-    let listener;
-    let active = true;
-
-    const attach = async () => {
-      try {
-        if (!Capacitor.isNativePlatform()) return;
-        const nextListener = await App.addListener("backButton", () => {
-          if (mapOpen) setMapOpen(false);
-          else navigate("/dashboard", { replace: true });
-        });
-        if (active) listener = nextListener;
-        else nextListener?.remove?.();
-      } catch {}
-    };
-
-    attach();
-    return () => {
-      active = false;
-      listener?.remove?.();
-    };
-  }, [mapOpen, navigate]);
 
   useEffect(() => {
     if (!mapOpen) return undefined;
@@ -327,6 +295,7 @@ export default function QuizResult() {
       console.error("Logout error:", err);
       const elapsed = Date.now() - startTime;
       await new Promise((resolve) => setTimeout(resolve, Math.max(0, minLoadingMs - elapsed)));
+      // إشعار error: يوضح سبب تعذّر العملية أو فشلها، ويوجه المستخدم لمعرفة أن الإجراء لم يكتمل.
       toast.error("تعذر تسجيل الخروج");
       setLoggingOut(false);
     }
@@ -443,7 +412,7 @@ export default function QuizResult() {
         <button
           className="qr-icon-button"
           type="button"
-          onClick={() => navigate("/dashboard", { replace: true })}
+          onClick={() => navigate("/dashboard", { replace: true, state: { fromResult: true } })}
           aria-label="العودة إلى لوحة الطالب"
         >
           <Icon name="back" size={19} />
@@ -523,18 +492,32 @@ export default function QuizResult() {
               <ResultStat tone="wrong" value={counts.wrong} label="إجابات خاطئة" />
               <ResultStat tone="unanswered" value={counts.unanswered} label="أسئلة متروكة" />
             </div>
-            {reviewCount > 0 && (
-              <button className="qr-review-focus" type="button" onClick={openReviewQuestions}>
-                <span className="qr-review-focus-art"><ResultArtwork kind="review" size={76} /></span>
-                <span className="qr-review-focus-copy">
-                  <strong>{reviewCount} {reviewCount === 1 ? "سؤال يحتاج مراجعتك" : "أسئلة تحتاج مراجعتك"}</strong>
-                  <small>ابدأ بالأسئلة غير الصحيحة أو التي لم تتم الإجابة عنها.</small>
-                </span>
-                <span className="qr-review-focus-action">ابدأ المراجعة <Icon name="back" size={16} /></span>
-              </button>
-            )}
           </div>
         </section>
+
+        {state.testId && (
+          <button
+            type="button"
+            className="qr-enter-review-button"
+            onClick={() => {
+              triggerHaptic("Light");
+              navigate(`/quiz/${state.testId}`, {
+                replace: true,
+                // Keep the result payload so Android Back from review can
+                // restore the exact result screen without another database read.
+                state: { enterReview: true, resultState: state },
+              });
+            }}
+          >
+            <span className="qr-enter-review-icon"><ResultArtwork kind="review" size={50} /></span>
+            <span className="qr-enter-review-copy">
+              <strong>العودة إلى الاختبار</strong>
+              <small>افتح وضع المراجعة داخل الاختبار لمراجعة إجاباتك.</small>
+            </span>
+
+<Icon name="back" size={18} />
+          </button>
+        )}
 
         <section className="qr-review-section" ref={reviewSectionRef}>
           <div className="qr-section-heading">
@@ -1012,6 +995,12 @@ export default function QuizResult() {
         .qr-stat-copy strong { color: var(--qr-ink-strong); font-size: 20px; font-weight: 900; font-variant-numeric: tabular-nums; }
         .qr-stat-copy small { overflow: hidden; max-width: 100%; color: var(--qr-muted); font-size: 9px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
 
+        .qr-enter-review-button { width: 100%; display: flex; align-items: center; gap: 11px; margin-top: 14px; padding: 14px; border: 1px solid #C9DDF5; border-radius: 17px; color: #17457D; background: linear-gradient(115deg, #F4F8FF 0%, #EAF2FD 100%); text-align: right; cursor: pointer; }
+        .qr-enter-review-button:active { transform: scale(.99); }
+        .qr-enter-review-icon { width: 42px; height: 42px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 13px; color: #245DA7;}
+        .qr-enter-review-copy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+        .qr-enter-review-copy strong { font-size: 13px; font-weight: 900; }
+        .qr-enter-review-copy small { color: #627B9A; font-size: 10px; line-height: 1.5; font-weight: 650; }
         .qr-review-section { margin-top: 29px; }
         .qr-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
         .qr-section-heading h2 { margin: 2px 0 0; color: var(--qr-ink-strong); font-size: 19px; line-height: 1.45; font-weight: 900; }
