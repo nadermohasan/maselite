@@ -14958,7 +14958,7 @@ const styles = `
   }
   .ma-tests-tab .ma-grade-result-stats .ma-grade-stat-item {
     min-width: 0;
-    min-height: 116px;
+    min-height: 70px;
     gap: 11px;
     padding: 13px 14px;
     border-radius: 22px;
