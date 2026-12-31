@@ -1,19 +1,40 @@
 import { AlertTriangle } from 'lucide-react';
 
-export default function ConfirmDialog({ isOpen, title, message, confirmText, cancelText, onConfirm, onCancel }) {
+export default function ConfirmDialog({
+  isOpen,
+  title,
+  message,
+  confirmText,
+  cancelText,
+  onConfirm,
+  onCancel,
+  dir = 'rtl', // "rtl" | "ltr"
+}) {
   if (!isOpen) return null;
+
+  const isLTR = dir === 'ltr';
 
   return (
     <div className="confirm-overlay" onClick={onCancel}>
-      <div className="confirm-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="confirm-header">
+      <div
+        className="confirm-modal"
+        dir={dir}
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          textAlign: isLTR ? 'left' : 'right',
+        }}
+      >
+        <div className="confirm-header" style={{ justifyContent: isLTR ? 'flex-start' : 'flex-start' }}>
           <AlertTriangle size={24} className="confirm-icon" />
           <h3>{title || 'تأكيد العملية'}</h3>
         </div>
         <div className="confirm-body">
           <p>{message}</p>
         </div>
-        <div className="confirm-footer">
+        <div
+          className="confirm-footer"
+          style={{ justifyContent: isLTR ? 'flex-start' : 'flex-end' }}
+        >
           <button className="btn-secondary" onClick={onCancel}>
             {cancelText || 'إلغاء'}
           </button>
@@ -34,7 +55,7 @@ export default function ConfirmDialog({ isOpen, title, message, confirmText, can
           display: flex;
           align-items: center;
           justify-content: center;
-          z-index: 100000; /* ⭐ أعلى من كل المودالات */
+          z-index: 100000;
         }
 
         .confirm-modal {
@@ -44,7 +65,6 @@ export default function ConfirmDialog({ isOpen, title, message, confirmText, can
           max-width: 400px;
           max-height: 90vh;
           overflow-y: auto;
-          direction: rtl;
           color: #1e293b;
           box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
           animation: confirmIn 0.2s ease-out;
@@ -73,6 +93,7 @@ export default function ConfirmDialog({ isOpen, title, message, confirmText, can
           font-size: 1.1rem;
           font-weight: 700;
           color: #1e293b;
+          flex: 1;
         }
 
         .confirm-body {
@@ -84,11 +105,11 @@ export default function ConfirmDialog({ isOpen, title, message, confirmText, can
           color: #475569;
           line-height: 1.6;
           font-size: 1rem;
+          white-space: pre-line;
         }
 
         .confirm-footer {
           display: flex;
-          justify-content: flex-end;
           gap: 10px;
           padding: 20px 25px;
           border-top: 1px solid #f1f5f9;

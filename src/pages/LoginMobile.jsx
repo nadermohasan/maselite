@@ -1841,10 +1841,12 @@ useBackButton(() => {
         .app-viewport.is-admin-english .hero-header {
           direction: rtl;
         }
+        /* Keep the teacher hero's Arabic-first placement unchanged in English mode.
+           Only the copy changes language; the image/text spacing and alignment do not move. */
         .app-viewport.is-admin-english .teacher-meta {
-          direction: ltr;
+          direction: rtl;
           align-items: flex-start;
-          text-align: left;
+          text-align: right;
         }
         .app-viewport.is-admin-english .auth-card,
         .app-viewport.is-admin-english .form-notice,
@@ -2514,8 +2516,8 @@ useBackButton(() => {
           text-align: left;
         }
 .app-viewport .styled-input--staff:placeholder-shown {
-  direction: rtl;
-  text-align: right;
+  direction: auto;
+  text-align: auto;
 }
 
 .app-viewport .styled-input--staff:not(:placeholder-shown) {

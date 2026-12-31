@@ -341,6 +341,7 @@ const ADMIN_TRANSLATIONS_EN = {
   "مركز الصخرة تل الهوا": "Al-Sakhra Center · Tal Al-Hawa",
   "تم الحفظ": "Saved",
   "الاختبار المحدد": "Selected test",
+  "كشف الدرجات": "Grades Sheet",
   "جاري الإلغاء...": "Deactivating...",
   "نعم، ألغِ التفعيل": "Yes, deactivate",
   "جاري...": "Working...",
@@ -4086,9 +4087,9 @@ function HomeDashboardTab({
                 <article className="ma-active-test-card" key={test.id}>
                   <div className="ma-active-test-card-top">
                     <div className="ma-active-test-title-wrap">
-                      <span className="ma-active-test-file-icon">
-                        <FileText size={20} />
-                      </span>
+                      <div className="ma-active-test-grade-art">
+                        <GradeCardArtwork kind="test" />
+                      </div>
                       <div className="ma-active-test-title-copy">
                         <strong>{test.title || tr("اختبار بدون عنوان")}</strong>
                         <span>
@@ -5788,25 +5789,26 @@ function TestsTab({
                   </div>
                 </div>
 
-                <div className="ma-active-test-manage">
-                  <span>{tr("عرض الكشف")}</span>
-                  <BarChart3 size={16} />
-                </div>
-
                 <button
                   type="button"
-                  className="ma-grade-sheet-delete"
-                  onClick={(e) => {
-                    e.stopPropagation();
+                  className="ma-active-test-manage"
+                  onClick={(event) => {
+                    event.stopPropagation();
                     onDeleteTest?.(test.id);
                   }}
                   disabled={deletingTest === test.id}
                   aria-label={tr("حذف الكشف")}
+                  title={tr("حذف الكشف")}
                 >
+                  <span>
+                    {deletingTest === test.id
+                      ? tr("جاري الحذف...")
+                      : tr("حذف الكشف")}
+                  </span>
                   {deletingTest === test.id ? (
-                    <RefreshCw size={14} className="ma-spin" />
+                    <RefreshCw size={15} className="ma-spin" />
                   ) : (
-                    <Trash2 size={14} />
+                    <Trash2 size={15} />
                   )}
                 </button>
               </div>
@@ -9230,13 +9232,18 @@ const styles = `
   .ma-active-test-manage { display: flex; align-items: center; }
   .ma-active-test-card-top { justify-content: space-between; gap: 9px; }
   .ma-active-test-title-wrap { min-width: 0; gap: 10px; }
-  .ma-active-test-file-icon {
-    width: 43px; height: 43px; flex: 0 0 43px;
-    display: grid; place-items: center;
-    border: 1px solid #D9EAF2;
-    border-radius: 50%;
-    color: #327A9F;
-    background: linear-gradient(145deg,#EAF6FB,#D9EDF6);
+  .ma-active-test-grade-art {
+    width: 56px;
+    height: 52px;
+    flex: 0 0 56px;
+    display: grid;
+    place-items: center;
+    overflow: visible;
+  }
+  .ma-active-test-grade-art .ma-grade-card-art {
+    display: block;
+    width: 100%;
+    height: 100%;
   }
   .ma-active-test-title-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
   .ma-active-test-title-copy strong { color: #203E51; font-size: 13px; line-height: 1.45; font-weight: 900; overflow-wrap: anywhere; }
@@ -9262,8 +9269,9 @@ const styles = `
   .ma-active-test-stats .is-progress strong { color: #397FA0; }
   .ma-active-test-stats .is-pending .ma-active-test-stat-label,
   .ma-active-test-stats .is-pending strong { color: #89959B; }
-  .ma-active-test-manage { width: calc(100% + 30px); min-height: 50px; justify-content: space-between; gap: 9px; margin-inline: -15px; padding: 0 16px; border: 0; border-top: 1px solid #EAF0F2; color: #315E77; background: #FAFCFD; font-family: inherit; font-size: 10px; font-weight: 900; text-align: right; }
-  .ma-active-test-manage:active { background: #EEF6F9; }
+  .ma-active-test-manage { width: calc(100% + 30px); min-height: 50px; justify-content: space-between; gap: 9px; margin-inline: -15px; padding: 0 16px; border: 0; border-top: 1px solid #EAF0F2; color: #315E77; background: #FAFCFD; font-family: inherit; font-size: 10px; font-weight: 900; text-align: right; cursor: pointer; }
+  .ma-active-test-manage:active:not(:disabled) { background: #EEF6F9; }
+  .ma-active-test-manage:disabled { opacity: .62; cursor: wait; }
   .ma-active-tests-empty { align-items: center; }
   .ma-active-tests-empty button { margin-top: 8px; min-height: 38px; padding: 0 14px; border: 1px solid #D8E8EF; border-radius: 12px; color: #2E7194; background: #F0F8FB; font-family: inherit; font-size: 10px; font-weight: 900; }
 
@@ -9813,7 +9821,6 @@ const styles = `
   .ma-activate-icon,
   .ma-delete-icon,
   .ma-dashboard-empty-icon,
-  .ma-active-test-file-icon,
   .ma-student-selected-test-icon,
   .ma-student-detail-icon,
   .ma-activation-confirm-icon,
@@ -10356,7 +10363,6 @@ const styles = `
   .ma-theme-light .ma-profile-edit-save { background: var(--md-primary); }
   .ma-theme-light .ma-active-tests-subtitle { color: var(--md-on-surface-variant); }
   .ma-theme-light .ma-active-test-card { background: var(--md-surface); }
-  .ma-theme-light .ma-active-test-file-icon { color: var(--md-primary); background: var(--md-primary-container); }
   .ma-theme-light .ma-active-test-title-copy strong { color: var(--md-primary); }
   .ma-theme-light .ma-active-test-title-copy > span { color: var(--md-on-surface-variant); }
   .ma-theme-light .ma-active-test-title-copy i { background: var(--md-primary-container); }
@@ -10842,7 +10848,6 @@ const styles = `
   .ma-theme-dark .ma-profile-edit-save { background: var(--md-primary-container); }
   .ma-theme-dark .ma-active-tests-subtitle { color: var(--md-on-surface-variant); }
   .ma-theme-dark .ma-active-test-card { background: var(--md-surface); }
-  .ma-theme-dark .ma-active-test-file-icon { color: var(--md-primary); background: var(--md-primary-container); }
   .ma-theme-dark .ma-active-test-title-copy strong { color: var(--md-primary); }
   .ma-theme-dark .ma-active-test-title-copy > span { color: var(--md-on-surface-variant); }
   .ma-theme-dark .ma-active-test-title-copy i { background: var(--md-primary-container); }
@@ -12365,7 +12370,6 @@ const styles = `
   .ma-app.ma-theme-dark .ma-hero-cta { color: #123066 !important; background: #ADC6F5 !important; }
   .ma-app.ma-theme-dark .ma-hero-cta svg { color: #123066 !important; }
   .ma-app.ma-theme-dark .ma-active-test-card { background: var(--elite-surface) !important; border-color: var(--elite-border) !important; }
-  .ma-app.ma-theme-dark .ma-active-test-file-icon { color: var(--elite-primary) !important; background: var(--elite-primary-soft) !important; }
   .ma-app.ma-theme-dark .ma-active-test-title-copy strong { color: var(--elite-text-strong) !important; }
   .ma-app.ma-theme-dark .ma-active-test-title-copy > span,
   .ma-app.ma-theme-dark .ma-active-test-overview { color: var(--elite-text-secondary) !important; }
@@ -14605,24 +14609,6 @@ const styles = `
     border-radius: 0 0 23px 23px;
     font-size: 10px;
   }
-  .ma-tests-tab .ma-grade-sheet-delete {
-    position: absolute;
-    z-index: 3;
-    top: 13px;
-    left: 13px;
-    width: 32px;
-    height: 32px;
-    display: grid;
-    place-items: center;
-    border: 1px solid #F0D9D6;
-    border-radius: 50%;
-    color: #B65A53;
-    background: #FFF6F4;
-    cursor: pointer;
-    transition: transform .16s ease, background .16s ease;
-  }
-  .ma-tests-tab .ma-grade-sheet-delete:active { transform: scale(.92); background: #FCEBE8; }
-  .ma-tests-tab .ma-grade-sheet-delete:disabled { opacity: .55; cursor: wait; }
 
   .ma-tests-tab .ma-grade-result-header {
     min-width: 0;
@@ -14881,8 +14867,7 @@ const styles = `
     color: #C4DDF0 !important;
     background: var(--elite-surface-soft) !important;
   }
-  .ma-app.ma-theme-dark .ma-tests-tab .ma-grade-delete-btn,
-  .ma-app.ma-theme-dark .ma-tests-tab .ma-grade-sheet-delete {
+  .ma-app.ma-theme-dark .ma-tests-tab .ma-grade-delete-btn {
     border-color: rgba(220, 133, 126, .25) !important;
     color: #E5A39D !important;
     background: rgba(158, 75, 70, .18) !important;
@@ -14934,7 +14919,6 @@ const styles = `
     .ma-tests-tab .ma-grade-sheet-card .ma-active-test-live { padding: 5px 6px; font-size: 7.5px; }
     .ma-tests-tab .ma-grade-sheet-card .ma-active-test-title-copy strong { font-size: 10.5px; }
     .ma-tests-tab .ma-grade-sheet-card .ma-active-test-title-copy > span { font-size: 8px; }
-    .ma-tests-tab .ma-grade-sheet-delete { top: 10px; left: 10px; width: 29px; height: 29px; }
     .ma-tests-tab .ma-grade-result-student-card .ma-latest-avatar { width: 39px; height: 39px; flex-basis: 39px; }
     .ma-tests-tab .ma-grade-result-student-card .ma-grade-result-badge { max-width: 105px; }
     .ma-tests-tab .ma-grade-result-registration { gap: 9px; }
@@ -14945,15 +14929,6 @@ const styles = `
     .ma-tests-tab .ma-grade-result-progress > span { transition: none !important; }
   }
 
-  .ma-app[dir="ltr"] .ma-tests-tab .ma-grade-sheet-card .ma-grade-sheet-delete {
-    left: auto;
-    right: 13px;
-  }
-  @media (max-width: 380px) {
-    .ma-app[dir="ltr"] .ma-tests-tab .ma-grade-sheet-card .ma-grade-sheet-delete {
-      right: 10px;
-    }
-  }
 
   .ma-tests-tab .ma-grade-result-badge.is-result-neutral {
     border: 1px solid #DDE8EE;
@@ -15162,5 +15137,470 @@ const styles = `
     .ma-tests-tab .ma-grade-result-meta-copy strong { font-size: 9px; }
   }
 
+
+
+
+  /* ============================================================
+     ELITE DARK THEME — FINAL PARITY LAYER
+     Mirrors the light theme's structure and component hierarchy.
+     This layer changes visual tokens only; component geometry stays identical.
+  ============================================================ */
+  .ma-app.ma-theme-dark {
+    --ma-primary: var(--elite-primary);
+    --ma-primary-dark: var(--elite-primary);
+    --ma-primary-light: var(--elite-primary-soft);
+    --ma-primary-subtle: var(--elite-surface-soft);
+    --ma-success: var(--elite-success);
+    --ma-success-dark: var(--elite-success);
+    --ma-success-light: var(--elite-success-soft);
+    --ma-danger: var(--elite-danger);
+    --ma-danger-dark: var(--elite-danger);
+    --ma-danger-light: var(--elite-danger-soft);
+    --ma-warning: var(--elite-warning);
+    --ma-warning-light: var(--elite-warning-soft);
+    --ma-purple: #C1B4E8;
+    --ma-purple-light: #3A3450;
+    --ma-bg: var(--elite-bg);
+    --ma-surface: var(--elite-surface);
+    --ma-text: var(--elite-text);
+    --ma-text-secondary: var(--elite-text-secondary);
+    --ma-text-muted: var(--elite-text-muted);
+    --ma-border: var(--elite-border);
+    --ma-border-light: var(--elite-border-soft);
+    --md-background: var(--elite-bg);
+    --md-on-background: var(--elite-text);
+    --md-surface: var(--elite-surface);
+    --md-on-surface: var(--elite-text);
+    --md-surface-variant: var(--elite-surface-soft);
+    --md-on-surface-variant: var(--elite-text-secondary);
+    --md-outline: var(--elite-border);
+    --md-primary: var(--elite-primary);
+    --md-on-primary: var(--elite-on-primary);
+    --md-primary-container: var(--elite-primary-soft);
+    --md-on-primary-container: var(--elite-on-primary-soft);
+    background: var(--elite-bg) !important;
+    color: var(--elite-text) !important;
+  }
+
+  .ma-app.ma-theme-dark,
+  .ma-app.ma-theme-dark .ma-main,
+  .ma-app.ma-theme-dark .ma-tab {
+    color: var(--elite-text) !important;
+    background-color: var(--elite-bg) !important;
+  }
+  .ma-app.ma-theme-dark .ma-main { background: transparent !important; }
+
+  /* Primary surfaces — same cards, same radius and same layout as light mode. */
+  .ma-app.ma-theme-dark .ma-student-card,
+  .ma-app.ma-theme-dark .ma-student-list-card,
+  .ma-app.ma-theme-dark .ma-latest-student-card,
+  .ma-app.ma-theme-dark .ma-test-card,
+  .ma-app.ma-theme-dark .ma-result-card,
+  .ma-app.ma-theme-dark .ma-result-student-card,
+  .ma-app.ma-theme-dark .ma-stats-card,
+  .ma-app.ma-theme-dark .ma-profile-card,
+  .ma-app.ma-theme-dark .ma-settings-group,
+  .ma-app.ma-theme-dark .ma-active-test-card,
+  .ma-app.ma-theme-dark .ma-dashboard-empty,
+  .ma-app.ma-theme-dark .ma-empty,
+  .ma-app.ma-theme-dark .ma-student-profile-hero,
+  .ma-app.ma-theme-dark .ma-student-selected-test,
+  .ma-app.ma-theme-dark .ma-student-edit-summary,
+  .ma-app.ma-theme-dark .ma-student-edit-field-card,
+  .ma-app.ma-theme-dark .ma-student-action-profile,
+  .ma-app.ma-theme-dark .ma-activation-confirm-test,
+  .ma-app.ma-theme-dark .ma-activation-confirm-total,
+  .ma-app.ma-theme-dark .ma-edit-current-card,
+  .ma-app.ma-theme-dark .ma-test-context-picker,
+  .ma-app.ma-theme-dark .ma-active-tests-empty,
+  .ma-app.ma-theme-dark .ma-stats-big-item,
+  .ma-app.ma-theme-dark .ma-settings-about {
+    color: var(--elite-text) !important;
+    background-color: var(--elite-surface) !important;
+    border-color: var(--elite-border-soft) !important;
+    box-shadow: var(--elite-shadow) !important;
+  }
+  .ma-app.ma-theme-dark .ma-stats-hero-item,
+  .ma-app.ma-theme-dark .ma-stats-big-item,
+  .ma-app.ma-theme-dark .ma-student-edit-field-card,
+  .ma-app.ma-theme-dark .ma-activation-confirm-breakdown > div {
+    background-color: var(--elite-surface-raised) !important;
+  }
+
+  /* Nested cards, filters and inset controls. */
+  .ma-app.ma-theme-dark .ma-student-action-item,
+  .ma-app.ma-theme-dark .ma-student-edit-section,
+  .ma-app.ma-theme-dark .ma-sheet-list-item,
+  .ma-app.ma-theme-dark .ma-filter-switch-list,
+  .ma-app.ma-theme-dark .ma-profile-edit-section,
+  .ma-app.ma-theme-dark .ma-profile-edit-password-section,
+  .ma-app.ma-theme-dark .ma-student-edit-control,
+  .ma-app.ma-theme-dark .ma-profile-edit-control,
+  .ma-app.ma-theme-dark .ma-search-wrapper,
+  .ma-app.ma-theme-dark .ma-grade-search-wrapper,
+  .ma-app.ma-theme-dark .ma-result-student-progress,
+  .ma-app.ma-theme-dark .ma-progress-bar,
+  .ma-app.ma-theme-dark .ma-bar-track,
+  .ma-app.ma-theme-dark .ma-test-context-option,
+  .ma-app.ma-theme-dark .ma-sort-filter-bar,
+  .ma-app.ma-theme-dark .ma-student-scope-switch,
+  .ma-app.ma-theme-dark .ma-segmented-control,
+  .ma-app.ma-theme-dark .ma-page-size-options,
+  .ma-app.ma-theme-dark .ma-activation-confirm-note,
+  .ma-app.ma-theme-dark .ma-student-profile-meta,
+  .ma-app.ma-theme-dark .ma-detail-meta-card {
+    color: var(--elite-text) !important;
+    background-color: var(--elite-surface-soft) !important;
+    border-color: var(--elite-border-soft) !important;
+  }
+  .ma-app.ma-theme-dark .ma-sheet,
+  .ma-app.ma-theme-dark .ma-sheet--student-actions,
+  .ma-app.ma-theme-dark .ma-sheet--profile-edit,
+  .ma-app.ma-theme-dark .ma-sheet--premium-student,
+  .ma-app.ma-theme-dark .ma-sheet--premium-edit-student,
+  .ma-app.ma-theme-dark .ma-sheet--activation-confirm {
+    color: var(--elite-text) !important;
+    background-color: var(--elite-surface) !important;
+    border-color: var(--elite-border) !important;
+    box-shadow: var(--elite-shadow-raised) !important;
+  }
+  .ma-app.ma-theme-dark .ma-sheet-header,
+  .ma-app.ma-theme-dark .ma-profile-edit-footer,
+  .ma-app.ma-theme-dark .ma-student-edit-actions,
+  .ma-app.ma-theme-dark .ma-sheet--edit-student .ma-edit-actions {
+    background-color: var(--elite-surface) !important;
+    border-color: var(--elite-border-soft) !important;
+  }
+  .ma-app.ma-theme-dark .ma-sheet-overlay { background: rgba(4, 9, 17, .72) !important; }
+  .ma-app.ma-theme-dark .ma-sheet-handle { background: #728198 !important; }
+
+  /* Text hierarchy — title, data, labels and helper copy. */
+  .ma-app.ma-theme-dark .ma-section-title,
+  .ma-app.ma-theme-dark .ma-list-heading-title,
+  .ma-app.ma-theme-dark .ma-settings-group-title,
+  .ma-app.ma-theme-dark .ma-settings-item-title,
+  .ma-app.ma-theme-dark .ma-profile-name,
+  .ma-app.ma-theme-dark .ma-student-name,
+  .ma-app.ma-theme-dark .ma-latest-student-name,
+  .ma-app.ma-theme-dark .ma-result-name,
+  .ma-app.ma-theme-dark .ma-test-title,
+  .ma-app.ma-theme-dark .ma-detail-title,
+  .ma-app.ma-theme-dark .ma-stats-card-title,
+  .ma-app.ma-theme-dark .ma-stats-big-value,
+  .ma-app.ma-theme-dark .ma-stats-hero-value,
+  .ma-app.ma-theme-dark .ma-active-tests-heading h2,
+  .ma-app.ma-theme-dark .ma-dashboard-section-heading h2,
+  .ma-app.ma-theme-dark .ma-dashboard-empty strong,
+  .ma-app.ma-theme-dark .ma-active-test-title-copy strong,
+  .ma-app.ma-theme-dark .ma-edit-current-text,
+  .ma-app.ma-theme-dark .ma-edit-hero-name,
+  .ma-app.ma-theme-dark .ma-student-action-copy strong,
+  .ma-app.ma-theme-dark .ma-student-edit-field-heading strong,
+  .ma-app.ma-theme-dark .ma-profile-edit-section-heading strong,
+  .ma-app.ma-theme-dark .ma-activation-confirm-copy strong,
+  .ma-app.ma-theme-dark .ma-activation-confirm-test strong,
+  .ma-app.ma-theme-dark .ma-delete-title {
+    color: var(--elite-text-strong) !important;
+    -webkit-text-fill-color: var(--elite-text-strong) !important;
+  }
+  .ma-app.ma-theme-dark .ma-section-kicker,
+  .ma-app.ma-theme-dark .ma-section-subtitle,
+  .ma-app.ma-theme-dark .ma-list-heading-sub,
+  .ma-app.ma-theme-dark .ma-settings-group-sub,
+  .ma-app.ma-theme-dark .ma-settings-item-sub,
+  .ma-app.ma-theme-dark .ma-settings-footer,
+  .ma-app.ma-theme-dark .ma-profile-role,
+  .ma-app.ma-theme-dark .ma-meta-item,
+  .ma-app.ma-theme-dark .ma-meta-school,
+  .ma-app.ma-theme-dark .ma-meta-phone,
+  .ma-app.ma-theme-dark .ma-latest-student-subtitle,
+  .ma-app.ma-theme-dark .ma-test-date,
+  .ma-app.ma-theme-dark .ma-test-header,
+  .ma-app.ma-theme-dark .ma-active-tests-subtitle,
+  .ma-app.ma-theme-dark .ma-active-test-title-copy > span,
+  .ma-app.ma-theme-dark .ma-active-test-overview,
+  .ma-app.ma-theme-dark .ma-active-test-stat-label,
+  .ma-app.ma-theme-dark .ma-active-test-stats strong small,
+  .ma-app.ma-theme-dark .ma-edit-hero-sub,
+  .ma-app.ma-theme-dark .ma-edit-select-chevron,
+  .ma-app.ma-theme-dark .ma-edit-field-hint,
+  .ma-app.ma-theme-dark .ma-student-action-copy small,
+  .ma-app.ma-theme-dark .ma-student-edit-section small,
+  .ma-app.ma-theme-dark .ma-view-all,
+  .ma-app.ma-theme-dark .ma-stats-return,
+  .ma-app.ma-theme-dark .ma-result-meta,
+  .ma-app.ma-theme-dark .ma-school-text {
+    color: var(--elite-text-secondary) !important;
+    -webkit-text-fill-color: var(--elite-text-secondary) !important;
+  }
+  .ma-app.ma-theme-dark .ma-list-heading-copy,
+  .ma-app.ma-theme-dark .ma-profile-copy,
+  .ma-app.ma-theme-dark .ma-latest-student-copy,
+  .ma-app.ma-theme-dark .ma-student-profile-copy,
+  .ma-app.ma-theme-dark .ma-result-student-identity,
+  .ma-app.ma-theme-dark .ma-student-identity-button {
+    color: var(--elite-text) !important;
+    -webkit-text-fill-color: var(--elite-text) !important;
+  }
+
+  /* Search and editable controls. */
+  .ma-app.ma-theme-dark input,
+  .ma-app.ma-theme-dark textarea,
+  .ma-app.ma-theme-dark select,
+  .ma-app.ma-theme-dark .ma-edit-input,
+  .ma-app.ma-theme-dark .ma-search-input,
+  .ma-app.ma-theme-dark .ma-search-box {
+    color: var(--elite-text-strong) !important;
+    -webkit-text-fill-color: var(--elite-text-strong) !important;
+    background-color: var(--elite-surface-inset) !important;
+    border-color: var(--elite-border) !important;
+    caret-color: var(--elite-primary) !important;
+  }
+  .ma-app.ma-theme-dark input::placeholder,
+  .ma-app.ma-theme-dark textarea::placeholder,
+  .ma-app.ma-theme-dark .ma-search-input::placeholder,
+  .ma-app.ma-theme-dark .ma-profile-edit-control input::placeholder,
+  .ma-app.ma-theme-dark .ma-student-edit-control input::placeholder {
+    color: var(--elite-text-muted) !important;
+    -webkit-text-fill-color: var(--elite-text-muted) !important;
+    opacity: 1 !important;
+  }
+  .ma-app.ma-theme-dark .ma-edit-label,
+  .ma-app.ma-theme-dark .ma-edit-field-label,
+  .ma-app.ma-theme-dark .ma-filter-label,
+  .ma-app.ma-theme-dark .ma-profile-edit-field > label,
+  .ma-app.ma-theme-dark .ma-student-edit-input-group label {
+    color: var(--elite-text) !important;
+  }
+
+  /* Navigation and the reusable footer action use the same accent pairing. */
+  .ma-app.ma-theme-dark .ma-topbar {
+    color: var(--elite-text) !important;
+    background: rgba(25, 37, 53, .96) !important;
+    border-color: var(--elite-border-soft) !important;
+  }
+  .ma-app.ma-theme-dark .ma-topbar-user-name,
+  .ma-app.ma-theme-dark .ma-topbar-logo-slot { color: var(--elite-text-strong) !important; }
+  .ma-app.ma-theme-dark .ma-topbar-user-role { color: var(--elite-text-secondary) !important; }
+  .ma-app.ma-theme-dark .ma-topbar-avatar {
+    color: var(--elite-on-primary) !important;
+    background: linear-gradient(145deg, #7897C2, #4D6C97) !important;
+    border-color: var(--elite-border) !important;
+  }
+  .ma-app.ma-theme-dark .ma-topbar-refresh,
+  .ma-app.ma-theme-dark .ma-nav-pill,
+  .ma-app.ma-theme-dark .ma-nav-search-button:not(.is-active) {
+    color: var(--elite-text) !important;
+    background: var(--elite-surface-raised) !important;
+    border-color: var(--elite-border) !important;
+  }
+  .ma-app.ma-theme-dark .ma-nav-item { color: var(--elite-text-secondary) !important; }
+  .ma-app.ma-theme-dark .ma-nav-item.active,
+  .ma-app.ma-theme-dark .ma-nav-search-button.is-active {
+    color: var(--elite-on-primary-soft) !important;
+    -webkit-text-fill-color: var(--elite-on-primary-soft) !important;
+    background: var(--elite-primary-soft) !important;
+    border-color: var(--elite-border) !important;
+  }
+  .ma-app.ma-theme-dark .ma-nav-item.active .ma-nav-label,
+  .ma-app.ma-theme-dark .ma-nav-item.active .ma-nav-icon-wrapper { color: var(--elite-on-primary-soft) !important; }
+  .ma-app.ma-theme-dark .ma-bottom-nav { background: transparent !important; }
+
+  .ma-app.ma-theme-dark .ma-active-test-manage {
+    color: var(--elite-on-primary-soft) !important;
+    -webkit-text-fill-color: var(--elite-on-primary-soft) !important;
+    background: var(--elite-primary-soft) !important;
+    border-top-color: var(--elite-border) !important;
+  }
+  .ma-app.ma-theme-dark .ma-active-test-manage:active:not(:disabled) {
+    background: #465F83 !important;
+  }
+  .ma-app.ma-theme-dark .ma-active-test-manage svg { color: currentColor !important; stroke: currentColor !important; }
+
+  /* Live statuses, semantic badges, progress and dividers. */
+  .ma-app.ma-theme-dark .ma-active-test-live,
+  .ma-app.ma-theme-dark .ma-latest-status.is-active,
+  .ma-app.ma-theme-dark .ma-student-action-status.is-completed,
+  .ma-app.ma-theme-dark .ma-grade-result-badge.is-result-pass {
+    color: #CBEBD7 !important;
+    background: rgba(73, 139, 101, .22) !important;
+    border-color: rgba(145, 208, 169, .24) !important;
+  }
+  .ma-app.ma-theme-dark .ma-active-test-live.is-closed,
+  .ma-app.ma-theme-dark .ma-latest-status.is-neutral,
+  .ma-app.ma-theme-dark .ma-student-action-status.is-neutral {
+    color: var(--elite-text-secondary) !important;
+    background: var(--elite-surface-soft) !important;
+    border-color: var(--elite-border) !important;
+  }
+  .ma-app.ma-theme-dark .ma-active-test-stats .is-completed .ma-active-test-stat-label,
+  .ma-app.ma-theme-dark .ma-active-test-stats .is-completed strong { color: #BFE5CA !important; }
+  .ma-app.ma-theme-dark .ma-active-test-stats .is-progress .ma-active-test-stat-label,
+  .ma-app.ma-theme-dark .ma-active-test-stats .is-progress strong { color: #C7D9F5 !important; }
+  .ma-app.ma-theme-dark .ma-active-test-stats .is-pending .ma-active-test-stat-label,
+  .ma-app.ma-theme-dark .ma-active-test-stats .is-pending strong { color: #EAD3A7 !important; }
+  .ma-app.ma-theme-dark .ma-active-test-progress,
+  .ma-app.ma-theme-dark .ma-progress-bar,
+  .ma-app.ma-theme-dark .ma-bar-track,
+  .ma-app.ma-theme-dark .ma-result-student-progress { background: var(--elite-surface-inset) !important; }
+  .ma-app.ma-theme-dark .ma-active-test-progress > span,
+  .ma-app.ma-theme-dark .ma-result-student-progress > span.pass { background: var(--elite-success) !important; }
+  .ma-app.ma-theme-dark .ma-result-student-progress > span.fail { background: var(--elite-danger) !important; }
+  .ma-app.ma-theme-dark .ma-latest-divider,
+  .ma-app.ma-theme-dark .ma-settings-divider,
+  .ma-app.ma-theme-dark .ma-stats-hero-divider,
+  .ma-app.ma-theme-dark .ma-sheet-header,
+  .ma-app.ma-theme-dark .ma-student-actions { border-color: var(--elite-border-soft) !important; }
+  .ma-app.ma-theme-dark .ma-active-icon { color: rgba(241, 244, 248, .88) !important; }
+
+  /* Icon wells, avatars, skeletons and minor decorative surfaces. */
+  .ma-app.ma-theme-dark .ma-empty-icon,
+  .ma-app.ma-theme-dark .ma-dashboard-empty-icon,
+  .ma-app.ma-theme-dark .ma-stats-hero-icon,
+  .ma-app.ma-theme-dark .ma-page-intro-icon,
+  .ma-app.ma-theme-dark .ma-activate-icon,
+  .ma-app.ma-theme-dark .ma-delete-icon,
+  .ma-app.ma-theme-dark .ma-settings-group-icon,
+  .ma-app.ma-theme-dark .ma-settings-action-icon,
+  .ma-app.ma-theme-dark .ma-sheet-title-badge,
+  .ma-app.ma-theme-dark .ma-sheet-item-icon {
+    color: var(--elite-primary) !important;
+    background-color: var(--elite-primary-soft) !important;
+    border-color: var(--elite-border) !important;
+  }
+  .ma-app.ma-theme-dark .ma-profile-avatar,
+  .ma-app.ma-theme-dark .ma-latest-avatar,
+  .ma-app.ma-theme-dark .ma-student-avatar,
+  .ma-app.ma-theme-dark .ma-student-profile-avatar,
+  .ma-app.ma-theme-dark .ma-student-edit-avatar {
+    color: #E8F0FC !important;
+    background: linear-gradient(145deg, #5E83B1, #3D5F89) !important;
+    border-color: rgba(224, 235, 250, .65) !important;
+  }
+  .ma-app.ma-theme-dark .ma-skeleton-circle,
+  .ma-app.ma-theme-dark .ma-skeleton-line,
+  .ma-app.ma-theme-dark .ma-skeleton-btn,
+  .ma-app.ma-theme-dark .ma-latest-skeleton-avatar,
+  .ma-app.ma-theme-dark .ma-latest-skeleton-copy span { background: #35445A !important; }
+  .ma-app.ma-theme-dark .ma-latest-chevron,
+  .ma-app.ma-theme-dark .ma-stats-return svg,
+  .ma-app.ma-theme-dark .ma-view-all svg,
+  .ma-app.ma-theme-dark .ma-test-stats svg,
+  .ma-app.ma-theme-dark .ma-result-student-score svg,
+  .ma-app.ma-theme-dark .ma-latest-date svg,
+  .ma-app.ma-theme-dark .ma-latest-time svg { color: var(--elite-text-secondary) !important; }
+  .ma-app.ma-theme-dark .ma-edit-arrow-line { background: var(--elite-border) !important; }
+
+  /* Toggles, segmented controls and disabled/feedback states. */
+  .ma-app.ma-theme-dark .ma-toggle-row { color: var(--elite-text) !important; border-color: var(--elite-border-soft) !important; }
+  .ma-app.ma-theme-dark .ma-toggle-title { color: var(--elite-text) !important; }
+  .ma-app.ma-theme-dark .ma-toggle-description { color: var(--elite-text-secondary) !important; }
+  .ma-app.ma-theme-dark .ma-switch { background: #53647B !important; }
+  .ma-app.ma-theme-dark .ma-toggle-row.is-on .ma-switch { background: #548D83 !important; }
+  .ma-app.ma-theme-dark .ma-switch span { background: #F1F4F8 !important; }
+  .ma-app.ma-theme-dark .ma-segmented-control button,
+  .ma-app.ma-theme-dark .ma-page-size-options button,
+  .ma-app.ma-theme-dark .ma-student-scope-switch button {
+    color: var(--elite-text-secondary) !important;
+    -webkit-text-fill-color: var(--elite-text-secondary) !important;
+    background: transparent !important;
+  }
+  .ma-app.ma-theme-dark .ma-segmented-control button.active,
+  .ma-app.ma-theme-dark .ma-page-size-options button.active,
+  .ma-app.ma-theme-dark .ma-student-scope-switch button.is-active {
+    color: var(--elite-on-primary-soft) !important;
+    -webkit-text-fill-color: var(--elite-on-primary-soft) !important;
+    background: var(--elite-primary-soft) !important;
+  }
+  .ma-app.ma-theme-dark button:disabled,
+  .ma-app.ma-theme-dark button[aria-disabled="true"] {
+    color: var(--elite-disabled-text) !important;
+    -webkit-text-fill-color: var(--elite-disabled-text) !important;
+    background: var(--elite-disabled-bg) !important;
+    border-color: var(--elite-border) !important;
+    opacity: .82 !important;
+  }
+  .ma-app.ma-theme-dark button:disabled svg,
+  .ma-app.ma-theme-dark button[aria-disabled="true"] svg { color: currentColor !important; stroke: currentColor !important; }
+  .ma-app.ma-theme-dark button:focus-visible,
+  .ma-app.ma-theme-dark input:focus-visible,
+  .ma-app.ma-theme-dark select:focus-visible,
+  .ma-app.ma-theme-dark textarea:focus-visible { outline-color: var(--elite-focus) !important; }
+
+
+
+  /* Final switch treatment: keep the control geometry identical in both themes.
+     The thumb uses fixed physical positioning so RTL/LTR cannot reverse its travel. */
+  .ma-app .ma-toggle-row .ma-switch {
+    position: relative !important;
+    display: block !important;
+    width: 45px !important;
+    min-width: 45px !important;
+    max-width: 45px !important;
+    height: 27px !important;
+    min-height: 27px !important;
+    flex: 0 0 45px !important;
+    box-sizing: border-box !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 999px !important;
+    overflow: hidden !important;
+    background: #C7D3E4 !important;
+    transition: background-color .18s ease !important;
+  }
+  .ma-app .ma-toggle-row .ma-switch > span {
+    position: absolute !important;
+    top: 3px !important;
+    right: 3px !important;
+    bottom: auto !important;
+    left: auto !important;
+    display: block !important;
+    width: 21px !important;
+    min-width: 21px !important;
+    max-width: 21px !important;
+    height: 21px !important;
+    min-height: 21px !important;
+    max-height: 21px !important;
+    flex: 0 0 21px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 50% !important;
+    box-sizing: border-box !important;
+    background: #FFFFFF !important;
+    box-shadow: 0 1px 3px rgba(16, 33, 58, .22) !important;
+    transform: translateX(0) !important;
+    transition: transform .18s ease, background-color .18s ease !important;
+    pointer-events: none !important;
+  }
+  .ma-app .ma-toggle-row.is-on .ma-switch {
+    background: #176F67 !important;
+  }
+  .ma-app .ma-toggle-row.is-on .ma-switch > span {
+    transform: translateX(-18px) !important;
+  }
+
+  .ma-app.ma-theme-dark .ma-toggle-row .ma-switch {
+    background: #43536B !important;
+    border: 0 !important;
+  }
+  .ma-app.ma-theme-dark .ma-toggle-row .ma-switch > span {
+    background: #E7EDF5 !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .38) !important;
+  }
+  .ma-app.ma-theme-dark .ma-toggle-row.is-on .ma-switch {
+    background: #70D6C7 !important;
+  }
+  .ma-app.ma-theme-dark .ma-toggle-row.is-on .ma-switch > span {
+    background: #073B35 !important;
+    transform: translateX(-18px) !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ma-app .ma-toggle-row .ma-switch,
+    .ma-app .ma-toggle-row .ma-switch > span {
+      transition: none !important;
+    }
+  }
 
 `;
