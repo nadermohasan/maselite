@@ -1,6 +1,7 @@
 import { useState } from "react";
+import logoFooter from "../assets/logoFooter.png";
 
-const DEFAULT_ICON_SRC = "../assets/logoFooter.png";
+const DEFAULT_ICON_SRC = logoFooter;
 
 export default function Footer({ version = "1.0.0", logoSrc = DEFAULT_ICON_SRC }) {
   return (
