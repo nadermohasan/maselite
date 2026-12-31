@@ -1,33 +1,44 @@
 import { registerPlugin, Capacitor } from "@capacitor/core";
 
-// نسجّل الـNative Plugin اللي عملناه في Java
-// الاسم "PrivacyScreen" لازم يطابق @CapacitorPlugin(name = "PrivacyScreen")
-const PrivacyScreenNative = registerPlugin("PrivacyScreen");
+// This name must match @CapacitorPlugin(name = "PrivacyScreen") in Android.
+const NativePrivacyScreen = registerPlugin("PrivacyScreen");
+
+// Keep native calls in order. A quick navigation can otherwise queue an enable
+// from the exam screen after its cleanup has already requested disable.
+let operationQueue = Promise.resolve();
+
+function enqueuePrivacyAction(action) {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") {
+    return Promise.resolve();
+  }
+
+  operationQueue = operationQueue
+    .catch(() => undefined)
+    .then(async () => {
+      try {
+        if (action === "enable") {
+          await NativePrivacyScreen.enable();
+        } else {
+          await NativePrivacyScreen.disable();
+        }
+      } catch (error) {
+        console.warn(`[PrivacyScreen] ${action} failed:`, error);
+      }
+    });
+
+  return operationQueue;
+}
 
 export const PrivacyScreen = {
-  /**
-   * يفعّل FLAG_SECURE → يمنع screenshots + screen recording + Recent Apps preview
-   */
-  async enable() {
-    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
-      try {
-        await PrivacyScreenNative.enable();
-      } catch (e) {
-        console.warn("[PrivacyScreen] enable failed:", e);
-      }
-    }
+  /** Enable FLAG_SECURE while an active exam is being displayed. */
+  enable() {
+    return enqueuePrivacyAction("enable");
   },
 
-  /**
-   * يشيل FLAG_SECURE → يسمح بالـscreenshots تاني
-   */
-  async disable() {
-    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android") {
-      try {
-        await PrivacyScreenNative.disable();
-      } catch (e) {
-        console.warn("[PrivacyScreen] disable failed:", e);
-      }
-    }
+  /** Remove FLAG_SECURE when leaving the active exam or entering review/results. */
+  disable() {
+    return enqueuePrivacyAction("disable");
   },
 };
+
+export default PrivacyScreen;
